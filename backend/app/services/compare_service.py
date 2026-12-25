@@ -1,0 +1,1022 @@
+"""跨文档对比服务
+
+核心约束（答辩重点：防止张冠李戴）：
+- 每篇文档 × 每个维度**独立**向量检索，``where={"doc_id": doc}`` 强制过滤，
+  严禁跨文档混检；检索 / 重排是 N×M 次独立调用，允许线程池并发；
+- 证据按文档分段送入模型；模型返回的每个 citation 的 ``chunk_id`` 必须落在
+  **该列文档、该维度**的候选片段内，否则丢弃；全部非法则该格降级为未提及；
+- 某格无候选 chunk（或向量相似度全部低于 ``compare_vector_min_score``）
+  → 不调模型，直接 ``found=false``、``note="no_evidence"``；
+- 结构化 JSON 输出解析失败按 ``compare_max_retries`` 重试，仍失败抛出可诊断
+  异常（携带原始片段前 200 字）；
+- 结果写入 ``comparisons`` 表（表结构由 ``app/db.py`` 建好，本服务不建表）。
+"""
+from __future__ import annotations
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+from app import db
+from app.config import get_settings
+from app.core.prompt_manager import PromptManager
+from app.utils.doc_label import doc_name_from_metadata
+from app.utils.logger import logger
+
+_PROMPTS_DIR = Path(__file__).resolve().parent.parent.parent / "prompts"
+
+NO_EVIDENCE_TEXT = "该文档未提及相关内容"
+
+# 每格送进 LLM 的候选片段上限（控制上下文长度；内部常量，不进配置项）
+MAX_CANDIDATES_PER_CELL = 3
+
+# 模型可能用「来源 3」「[来源 3]」等写法回填引用
+_REF_TEXT_RE = re.compile(r"来源\s*(\d+)")
+
+# 展示文案里不应出现 chunk 哈希（16 位十六进制）
+_HEX_TOKEN_RE = re.compile(r"[0-9a-f]{8,}")
+_EMPTY_BRACKET_RE = re.compile(r"[（(]\s*[、，,;；\s]*\s*[)）]")
+
+# 依赖未注入的哨兵：构造期不触网，调用时才按默认链路懒加载
+_UNSET = object()
+
+
+# ============================================================
+# 异常
+# ============================================================
+
+
+class CompareError(Exception):
+    """对比服务基础异常；status_code 由路由映射为 HTTP 状态码"""
+
+    status_code = 500
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+class CompareValidationError(CompareError):
+    """入参不合法（400）"""
+
+    status_code = 400
+
+
+class DocumentNotFoundError(CompareError):
+    """文档不存在（404）"""
+
+    status_code = 404
+
+
+class ComparisonNotFoundError(CompareError):
+    """历史对比记录不存在（404）"""
+
+    status_code = 404
+
+
+class CompareLLMOutputError(CompareError):
+    """结构化输出解析失败且重试耗尽（502），携带原始片段便于诊断"""
+
+    status_code = 502
+
+    def __init__(self, message: str, raw_snippet: str = ""):
+        super().__init__(message)
+        self.raw_snippet = (raw_snippet or "")[:200]
+
+
+# ============================================================
+# 候选片段
+# ============================================================
+
+
+def _to_int(value: Any) -> Optional[int]:
+    if value in (None, "", "None"):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+@dataclass
+class Candidate:
+    """单篇文档在某个维度下通过门槛的证据片段"""
+
+    chunk_id: str
+    text: str
+    score: float
+    vector_score: float
+    doc_id: str
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    ref: int = 0  # 送模型时使用的「来源 N」序号（每次对比内全局唯一）
+
+    @property
+    def section_path(self) -> str:
+        return str(
+            self.metadata.get("section_path") or self.metadata.get("section_title") or ""
+        )
+
+    @property
+    def section_title(self) -> str:
+        """可读章节名：优先 section_title，回退 section_path 末段，再回退空串"""
+        title = str(self.metadata.get("section_title") or "").strip()
+        if title:
+            return title
+        path = str(self.metadata.get("section_path") or "").strip()
+        return path.split(" > ")[-1] if path else ""
+
+    @property
+    def doc_name(self) -> str:
+        """可读文档名：filename > 标题类字段 > source 的 basename > doc_code/doc_id
+
+        与问答 citation、章节总结 citation 共用 ``doc_name_from_metadata``，
+        保证同一 chunk 在三处显示同一个文件名（不暴露 chunk 哈希）。
+        """
+        return doc_name_from_metadata(self.metadata, fallback=self.doc_id)
+
+    def citation(self) -> Dict[str, Any]:
+        snippet = self.text[:200] + ("..." if len(self.text) > 200 else "")
+        return {
+            "ref": self.ref,
+            "chunk_id": self.chunk_id,  # 仅供回溯，不进展示文案
+            "doc_id": self.doc_id,
+            "doc_name": self.doc_name,
+            "source": self.metadata.get("source") or self.doc_name,
+            "section_title": self.section_title,
+            "section_path": str(self.metadata.get("section_path") or ""),
+            "page_start": _to_int(self.metadata.get("page_start")),
+            "page_end": _to_int(self.metadata.get("page_end")),
+            "score": round(self.score, 4),
+            "vector_score": round(self.vector_score, 4),
+            "text_snippet": snippet,
+        }
+
+    def evidence(self) -> Dict[str, Any]:
+        """对比详情视图用的证据片段：保留较完整正文（截断 400 字），带定位信息与相似度"""
+        text = self.text.strip()
+        body = text[:400] + ("..." if len(text) > 400 else "")
+        return {
+            "chunk_id": self.chunk_id,
+            "doc_id": self.doc_id,
+            "doc_name": self.doc_name,
+            "source": self.metadata.get("source") or self.doc_name,
+            "section_title": self.section_title,
+            "section_path": str(self.metadata.get("section_path") or ""),
+            "page_start": _to_int(self.metadata.get("page_start")),
+            "page_end": _to_int(self.metadata.get("page_end")),
+            "score": round(self.score, 4),
+            "vector_score": round(self.vector_score, 4),
+            "text": body,
+            "text_snippet": text[:200] + ("..." if len(text) > 200 else ""),
+        }
+
+
+# ============================================================
+# JSON 解析
+# ============================================================
+
+_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
+
+def _resolve_citation_ref(
+    item: Any,
+    cands: List[Candidate],
+    cand_by_id: Dict[str, Candidate],
+    ref_index: Optional[Dict[int, Candidate]],
+) -> Optional[Candidate]:
+    """把模型给出的引用解析成候选片段。
+
+    兼容三种写法（按优先级）：
+    - 整数或 "3" / "来源 3" / "[来源 3]"，按本次对比的「来源 N」序号解析；
+    - ``{"ref": 3}`` / ``{"source_no": 3}``；
+    - 旧格式 ``{"chunk_id": "..."}`` 或裸 chunk_id 字符串（向后兼容历史数据与旧用例）。
+    """
+    ref_candidates: List[int] = []
+    cid = ""
+
+    if isinstance(item, dict):
+        for key in ("ref", "source_no", "source_index"):
+            if item.get(key) is not None:
+                try:
+                    ref_candidates.append(int(item[key]))
+                except (TypeError, ValueError):
+                    pass
+        cid = str(item.get("chunk_id") or "").strip()
+    elif isinstance(item, bool):
+        return None
+    elif isinstance(item, int):
+        ref_candidates.append(item)
+    else:
+        raw = str(item or "").strip()
+        if raw.isdigit():
+            ref_candidates.append(int(raw))
+        else:
+            match = _REF_TEXT_RE.search(raw)
+            if match:
+                ref_candidates.append(int(match.group(1)))
+            else:
+                cid = raw
+
+    for ref in ref_candidates:
+        cand = (ref_index or {}).get(ref)
+        if cand is not None:
+            return cand
+
+    if cid:
+        cand = cand_by_id.get(cid)
+        if cand is not None:
+            return cand
+    return None
+
+
+def _scrub_hash_tokens(text: str) -> str:
+    """清掉展示文案里的裸哈希（chunk_id 形如 16 位十六进制），并收拾残留标点"""
+    if not text:
+        return text
+    out = _HEX_TOKEN_RE.sub("", str(text))
+    out = _EMPTY_BRACKET_RE.sub("", out)
+    out = re.sub(r"[，、；]\s*(?=[）)])", "", out)
+    out = re.sub(r"\s{2,}", " ", out)
+    return out.strip()
+
+
+def _parse_compare_json(raw: str) -> Dict[str, Any]:
+    """从模型返回文本中提取并校验对比 JSON；失败抛 ValueError（带诊断信息）"""
+    if not raw or not str(raw).strip():
+        raise ValueError("模型返回为空")
+    text = str(raw).strip()
+
+    fence = _FENCE_RE.match(text)
+    if fence:
+        text = fence.group(1).strip()
+
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("返回内容中未找到 JSON 对象")
+    try:
+        data = json.loads(text[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"JSON 解析失败: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("顶层 JSON 不是对象")
+    return data
+
+
+# ============================================================
+# 服务
+# ============================================================
+
+
+class CompareService:
+    """跨文档对比编排：独立检索 → 证据分段 → LLM 结构化对比 → 引用校验 → 落库"""
+
+    def __init__(
+        self,
+        embedder: Any = _UNSET,
+        vector_store: Any = _UNSET,
+        reranker: Any = _UNSET,
+        llm: Any = _UNSET,
+        prompt_manager: Optional[PromptManager] = None,
+        db_path: Optional[str] = None,
+    ):
+        self._embedder = embedder
+        self._vector_store = vector_store
+        self._reranker = reranker
+        self._llm = llm
+        self._prompt_manager = prompt_manager
+        self._db_path = db_path
+
+    # ---- 延迟构建依赖（测试可注入替身；默认链路不在构造期触网）----
+
+    def _get_embedder(self):
+        if self._embedder is _UNSET:
+            from app.core.embedder import build_embedder
+
+            self._embedder = build_embedder()
+        return self._embedder
+
+    def _get_store(self):
+        if self._vector_store is _UNSET:
+            from app.core.vector_store import ChromaVectorStore
+
+            self._vector_store = ChromaVectorStore()
+        return self._vector_store
+
+    def _get_reranker(self) -> Optional[Any]:
+        # 显式传 None 表示禁用重排；缺省才调用 build_reranker()（可能返回 None 降级）
+        if self._reranker is _UNSET:
+            from app.core.reranker import build_reranker
+
+            self._reranker = build_reranker()
+        return self._reranker
+
+    def _get_llm(self):
+        if self._llm is _UNSET:
+            from app.core.langchain_chain import RagChain
+
+            self._llm = RagChain().llm
+        return self._llm
+
+    def _get_prompt_manager(self) -> PromptManager:
+        if self._prompt_manager is None:
+            self._prompt_manager = PromptManager(prompts_dir=str(_PROMPTS_DIR))
+        return self._prompt_manager
+
+    # ============================================================
+    # 主入口
+    # ============================================================
+
+    def compare(
+        self,
+        doc_ids: List[str],
+        dimensions: Optional[List[str]] = None,
+        collection: Optional[str] = None,
+        question: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        settings = get_settings()
+        collection = collection or settings.default_collection
+
+        # 1) 入参校验：去重、去空；数量 2 ~ compare_max_docs
+        docs = [d.strip() for d in dict.fromkeys(doc_ids) if d and str(d).strip()]
+        if len(docs) < 2:
+            raise CompareValidationError("至少需要对比 2 篇文档")
+        if len(docs) > settings.compare_max_docs:
+            raise CompareValidationError(
+                f"一次最多对比 {settings.compare_max_docs} 篇文档"
+            )
+
+        # 维度缺省填充：配置默认维度按逗号切分
+        dims = [d.strip() for d in (dimensions or []) if d and str(d).strip()]
+        if not dims:
+            dims = [
+                x.strip()
+                for x in settings.compare_default_dimensions.split(",")
+                if x.strip()
+            ]
+
+        # 文档存在性校验（404）
+        known = self._known_doc_ids(collection)
+        missing = [d for d in docs if d not in known]
+        if missing:
+            raise DocumentNotFoundError(f"文档不存在: {', '.join(missing)}")
+
+        # 2) 每篇文档 × 每个维度独立检索（N×M，线程池并发，结果按 (doc, dim) 归位）
+        candidates: Dict[Tuple[str, str], List[Candidate]] = {}
+        tasks: List[Tuple[str, str]] = [(doc, dim) for doc in docs for dim in dims]
+        with ThreadPoolExecutor(max_workers=min(max(len(tasks), 1), 8)) as pool:
+            retrieved = list(
+                pool.map(lambda t: self._retrieve_one(t[0], t[1], collection, question), tasks)
+            )
+        for (doc, dim), cands in zip(tasks, retrieved):
+            candidates[(doc, dim)] = cands
+
+        # 给每个候选分配「来源 N」序号（按 文档 → 维度 → 顺序，全局唯一），
+        # 送模型与回填引用都用这个序号，不向模型暴露 chunk 哈希
+        ref_index: Dict[int, Candidate] = {}
+        ref_no = 0
+        for doc in docs:
+            for dim in dims:
+                for cand in candidates[(doc, dim)]:
+                    ref_no += 1
+                    cand.ref = ref_no
+                    ref_index[ref_no] = cand
+
+        # 3) 组装证据 → LLM 结构化输出 → 引用归属校验 / 降级
+        # 所有格子都没有有效证据时，不调模型，直接全部 no_evidence
+        if any(bool(v) for v in candidates.values()):
+            result = self._analyze(docs, dims, candidates, question, ref_index)
+        else:
+            result = self._empty_result(docs, dims)
+
+        # 4) 落库并返回 comparison_id
+        comparison_id = self._save(result, docs, dims, collection, question)
+        return {"comparison_id": comparison_id, **result}
+
+    # ============================================================
+    # 对比详情（题面 × 多文档：逐文档证据 + 摘要 + 差异点）
+    # ============================================================
+
+    # 详情视图每篇文档最多保留的证据片段数（独立于矩阵每格候选数）
+    DETAIL_EVIDENCES_PER_DOC = 5
+
+    def compare_detail(
+        self,
+        doc_ids: List[str],
+        question: Optional[str] = None,
+        collection: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """逐文档返回本题下的证据片段列表、回答摘要与跨文档差异点。
+
+        与 :meth:`compare` 的隔离口径一致：每篇文档独立向量检索（``where=doc_id``），
+        证据按向量相似度门槛过滤；无证据的文档 ``found=false`` 并给明确空态摘要。
+        """
+        settings = get_settings()
+        collection = collection or settings.default_collection
+
+        docs = [d.strip() for d in dict.fromkeys(doc_ids) if d and str(d).strip()]
+        if len(docs) < 2:
+            raise CompareValidationError("至少需要对比 2 篇文档")
+        if len(docs) > settings.compare_max_docs:
+            raise CompareValidationError(
+                f"一次最多对比 {settings.compare_max_docs} 篇文档"
+            )
+
+        known = self._known_doc_ids(collection)
+        missing = [d for d in docs if d not in known]
+        if missing:
+            raise DocumentNotFoundError(f"文档不存在: {', '.join(missing)}")
+
+        with ThreadPoolExecutor(max_workers=min(max(len(docs), 1), 8)) as pool:
+            retrieved = list(
+                pool.map(lambda d: self._retrieve_detail_one(d, question, collection), docs)
+            )
+        candidates: Dict[str, List[Candidate]] = dict(zip(docs, retrieved))
+
+        if any(candidates.values()):
+            analyzed = self._analyze_detail(docs, candidates, question)
+        else:
+            analyzed = {
+                "summaries": {doc: NO_EVIDENCE_TEXT for doc in docs},
+                "conclusion": "",
+                "differences": [],
+            }
+
+        docs_out: List[Dict[str, Any]] = []
+        for doc in docs:
+            cands = candidates[doc]
+            docs_out.append(
+                {
+                    "doc_id": doc,
+                    "doc_name": cands[0].doc_name if cands else doc,
+                    "found": bool(cands),
+                    "evidence_count": len(cands),
+                    "summary": analyzed["summaries"].get(doc) or NO_EVIDENCE_TEXT,
+                    "evidences": [c.evidence() for c in cands],
+                }
+            )
+
+        return {
+            "question": question or "",
+            "collection": collection,
+            "docs": docs_out,
+            "conclusion": analyzed["conclusion"],
+            "differences": analyzed["differences"],
+        }
+
+    def _retrieve_detail_one(
+        self, doc_id: str, question: Optional[str], collection: str
+    ) -> List[Candidate]:
+        """单文档详情检索：以题面为探针，强制 doc_id 过滤，向量相似度门槛过滤。"""
+        settings = get_settings()
+        query = question or "这篇文档的研究内容、方法、主要结果与局限性是什么？"
+
+        embedder = self._get_embedder()
+        store = self._get_store()
+        embedding = embedder.embed_query(query)
+        results = store.search(
+            collection_name=collection,
+            query_embedding=embedding,
+            top_k=settings.compare_top_k_per_doc,
+            where={"doc_id": doc_id},
+        )
+        if not results:
+            return []
+
+        kept = [
+            self._to_candidate(r, doc_id)
+            for r in results
+            if float(r.score) >= settings.compare_vector_min_score
+        ]
+        if not kept:
+            return []
+
+        reranker = self._get_reranker()
+        if reranker is not None:
+            try:
+                texts = [c.text for c in kept]
+                outcome = reranker.rerank(query, texts, top_n=len(texts))
+                order_idx = {idx for idx, _ in outcome.order}
+                reranked: List[Candidate] = []
+                for idx, score in outcome.order:
+                    if idx < len(kept):
+                        cand = kept[idx]
+                        cand.score = float(score)
+                        reranked.append(cand)
+                rest = [c for i, c in enumerate(kept) if i not in order_idx]
+                kept = reranked + rest
+            except Exception as exc:  # 重排失败降级向量序，不报错
+                logger.warning(f"详情重排失败，降级使用向量序: {exc}")
+                kept.sort(key=lambda c: c.vector_score, reverse=True)
+        else:
+            kept.sort(key=lambda c: c.vector_score, reverse=True)
+
+        return kept[: self.DETAIL_EVIDENCES_PER_DOC]
+
+    def _analyze_detail(
+        self,
+        docs: List[str],
+        candidates: Dict[str, List[Candidate]],
+        question: Optional[str],
+    ) -> Dict[str, Any]:
+        """逐文档摘要 + 跨文档结论 / 差异点；LLM 解析失败降级为证据摘要，不抛错。"""
+        context_blocks: List[str] = []
+        ref_index: Dict[int, Candidate] = {}
+        ref_no = 0
+        for doc in docs:
+            cands = candidates.get(doc, [])
+            header = f"【文档 {doc}】"
+            parts = [header]
+            for c in cands:
+                ref_no += 1
+                c.ref = ref_no
+                ref_index[ref_no] = c
+                anchor = "｜".join(
+                    bit
+                    for bit in [
+                        f"章节: {c.section_title}" if c.section_title else "",
+                        f"页码: {c.metadata.get('page_start')}"
+                        if c.metadata.get("page_start")
+                        else "",
+                    ]
+                    if bit
+                )
+                parts.append(f"[来源 {c.ref}] {anchor}\n{c.text}")
+            context_blocks.append("\n".join(parts))
+        context = "\n\n".join(context_blocks)
+
+        prompt = (
+            "你是严谨的跨文档对比分析助手，只能依据给定证据作答。\n"
+            f"【补充问题】{question or '（无）'}\n\n"
+            f"【证据资料】\n{context}\n\n"
+            "请为每篇文档概括其在本题下的回答/结论摘要，并给出跨文档总体结论与差异点。"
+            "严格只输出 JSON 对象，不要解释文字、不要 markdown 代码块：\n"
+            '{\n'
+            '  "docs": [{"doc_id": "文档 id", "summary": "该文档的结论摘要，无证据时写“该文档未提及相关内容”"}],\n'
+            '  "conclusion": "跨文档总体结论",\n'
+            '  "differences": ["差异点1", "差异点2"]\n'
+            "}"
+        )
+        messages = [
+            SystemMessage("你是严谨的跨文档对比分析助手，只依据给定证据作答。"),
+            HumanMessage(prompt),
+        ]
+
+        parsed: Optional[Dict[str, Any]] = None
+        for attempt in range(get_settings().compare_max_retries + 1):
+            raw = self._get_llm().invoke(messages)
+            raw_text = str(getattr(raw, "content", raw) or "")
+            try:
+                parsed = _parse_compare_json(raw_text)
+                break
+            except ValueError as exc:
+                logger.warning(f"详情 JSON 解析失败（第 {attempt + 1} 次）: {exc}")
+                messages.append(AIMessage(content=raw_text))
+                messages.append(
+                    HumanMessage(
+                        f"上次输出解析失败：{exc}。请严格只输出合法 JSON 对象。"
+                    )
+                )
+
+        if parsed is None:
+            # 解析失败降级：摘要取首条证据片段，结论/差异留空
+            summaries = {
+                doc: (cands[0].text[:120] if cands else NO_EVIDENCE_TEXT)
+                for doc, cands in candidates.items()
+            }
+            return {"summaries": summaries, "conclusion": "", "differences": []}
+
+        parsed_docs = {
+            str(item.get("doc_id")): item
+            for item in _as_list(parsed.get("docs"))
+            if isinstance(item, dict)
+        }
+        summaries: Dict[str, str] = {}
+        for doc in docs:
+            item = parsed_docs.get(doc) or {}
+            summary = _scrub_hash_tokens(str(item.get("summary") or "").strip())
+            summaries[doc] = summary or NO_EVIDENCE_TEXT
+
+        conclusion = _scrub_hash_tokens(str(parsed.get("conclusion") or "").strip())
+        differences = [
+            _scrub_hash_tokens(str(x).strip())
+            for x in _as_list(parsed.get("differences"))
+            if str(x).strip()
+        ]
+        return {
+            "summaries": summaries,
+            "conclusion": conclusion,
+            "differences": [d for d in differences if d],
+        }
+
+    # ============================================================
+    # 独立检索
+    # ============================================================
+
+    def _retrieve_one(
+        self, doc_id: str, dimension: str, collection: str, question: Optional[str]
+    ) -> List[Candidate]:
+        """对单个 (文档, 维度) 独立检索：强制 doc_id 过滤。
+
+        门槛口径（对比场景）：
+        - query 用问句式，便于嵌入与重排；
+        - 证据门槛按**向量相似度** ``vector_score`` 过滤（compare_vector_min_score），
+          重排分只用于排序、不再卡门槛——单维度探针下重排分整体偏低，
+          0.35 的问答门槛不可直接套用；
+        - 重排失败降级为向量序且不报错；每格最多保留 MAX_CANDIDATES_PER_CELL 条。
+        """
+        settings = get_settings()
+        query = f"这篇文档在「{dimension}」方面的内容是什么？"
+        if question:
+            query = f"{query}补充问题：{question}"
+
+        embedder = self._get_embedder()
+        store = self._get_store()
+        embedding = embedder.embed_query(query)
+        results = store.search(
+            collection_name=collection,
+            query_embedding=embedding,
+            top_k=settings.compare_top_k_per_doc,
+            where={"doc_id": doc_id},
+        )
+        if not results:
+            return []
+
+        # 向量相似度门槛：低于 compare_vector_min_score 的片段不送模型
+        kept = [
+            self._to_candidate(r, doc_id)
+            for r in results
+            if float(r.score) >= settings.compare_vector_min_score
+        ]
+        if not kept:
+            return []
+
+        reranker = self._get_reranker()
+        if reranker is not None:
+            try:
+                texts = [c.text for c in kept]
+                outcome = reranker.rerank(query, texts, top_n=len(texts))
+                order_idx = {idx for idx, _ in outcome.order}
+                reranked: List[Candidate] = []
+                for idx, score in outcome.order:
+                    if idx < len(kept):
+                        cand = kept[idx]
+                        cand.score = float(score)  # 重排分仅展示用，不参与门槛
+                        reranked.append(cand)
+                rest = [c for i, c in enumerate(kept) if i not in order_idx]
+                kept = reranked + rest
+            except Exception as exc:  # 重排失败不得报错，降级为向量序
+                logger.warning(f"对比重排失败，降级使用向量序: {exc}")
+                kept.sort(key=lambda c: c.vector_score, reverse=True)
+        else:
+            kept.sort(key=lambda c: c.vector_score, reverse=True)
+
+        return kept[:MAX_CANDIDATES_PER_CELL]
+
+    @staticmethod
+    def _to_candidate(result: Any, doc_id: str) -> Candidate:
+        meta = dict(getattr(result, "metadata", None) or {})
+        # 防御性归位：候选片段的归属文档一律记为当前列文档
+        meta.setdefault("doc_id", doc_id)
+        meta.setdefault("source", getattr(result, "source", ""))
+        return Candidate(
+            chunk_id=str(result.chunk_id),
+            text=result.text,
+            score=float(result.score),
+            vector_score=float(result.score),
+            doc_id=doc_id,
+            metadata=meta,
+        )
+
+    def _known_doc_ids(self, collection: str) -> set[str]:
+        """读取 collection 内全部 doc_id；读取失败返回空集（由上层判 404）"""
+        try:
+            col = self._get_store().get_or_create_collection(collection)
+            got = col.get(include=["metadatas"])
+            metas = got.get("metadatas") or []
+            return {
+                str((m or {}).get("doc_id") or (m or {}).get("doc_code") or "")
+                for m in metas
+            } - {""}
+        except Exception as exc:
+            logger.warning(f"读取 collection 文档清单失败: {exc}")
+            return set()
+
+    # ============================================================
+    # 证据分段与 LLM 对比
+    # ============================================================
+
+    def _build_context(
+        self,
+        docs: List[str],
+        dims: List[str],
+        candidates: Dict[Tuple[str, str], List[Candidate]],
+    ) -> str:
+        blocks: List[str] = []
+        letters = "ABCDEFGH"
+        for di, doc in enumerate(docs):
+            sample_meta = next(
+                (c.metadata for c in candidates.get((doc, dims[0]), [])), {}
+            )
+            filename = sample_meta.get("filename") or sample_meta.get("source") or ""
+            header = f"【文档{letters[di]}={doc}"
+            if filename:
+                header += f"（{filename}）"
+            header += "】"
+            parts = [header]
+            for dim in dims:
+                cands = candidates.get((doc, dim), [])
+                if not cands:
+                    parts.append(f"■ 维度：{dim}\n（该文档在本维度无有效证据片段）")
+                    continue
+                parts.append(f"■ 维度：{dim}")
+                for c in cands:
+                    anchor = "｜".join(
+                        bit
+                        for bit in [
+                            f"章节: {c.section_title}" if c.section_title else "",
+                            f"页码: {c.metadata.get('page_start')}"
+                            if c.metadata.get("page_start")
+                            else "",
+                        ]
+                        if bit
+                    )
+                    parts.append(
+                        f"[来源 {c.ref}] 文档: {c.doc_id}"
+                        + (f"｜{anchor}" if anchor else "")
+                        + f"\n{c.text}"
+                    )
+            blocks.append("\n".join(parts))
+        return "\n\n".join(blocks)
+
+    def _analyze(
+        self,
+        docs: List[str],
+        dims: List[str],
+        candidates: Dict[Tuple[str, str], List[Candidate]],
+        question: Optional[str],
+        ref_index: Optional[Dict[int, Candidate]] = None,
+    ) -> Dict[str, Any]:
+        settings = get_settings()
+        context = self._build_context(docs, dims, candidates)
+        prompt = self._get_prompt_manager().get(
+            "compare",
+            dimensions="、".join(dims),
+            question=question or "（无补充问题）",
+            context=context,
+        )
+
+        messages = [
+            SystemMessage("你是严谨的跨文档对比分析助手，只依据给定证据作答。"),
+            HumanMessage(prompt),
+        ]
+
+        parsed: Optional[Dict[str, Any]] = None
+        raw_text = ""
+        for attempt in range(settings.compare_max_retries + 1):
+            raw = self._get_llm().invoke(messages)
+            raw_text = getattr(raw, "content", raw)
+            raw_text = str(raw_text) if raw_text is not None else ""
+            try:
+                parsed = _parse_compare_json(raw_text)
+                break
+            except ValueError as exc:
+                logger.warning(f"对比 JSON 解析失败（第 {attempt + 1} 次）: {exc}")
+                messages.append(AIMessage(content=raw_text))
+                messages.append(
+                    HumanMessage(
+                        f"上次输出解析失败：{exc}。请严格只输出符合要求的 JSON 对象，"
+                        "不要输出解释文字，也不要使用 markdown 代码块包裹。"
+                    )
+                )
+
+        if parsed is None:
+            raise CompareLLMOutputError(
+                "结构化对比结果解析失败，已达到最大重试次数",
+                raw_snippet=raw_text,
+            )
+
+        return self._validate_and_fill(parsed, docs, dims, candidates, ref_index)
+
+    @staticmethod
+    def _empty_result(docs: List[str], dims: List[str]) -> Dict[str, Any]:
+        """无任何有效证据时的兜底矩阵：全部 no_evidence，不调模型"""
+        matrix_out = [
+            {
+                "dimension": dim,
+                "cells": [
+                    {
+                        "doc_id": doc,
+                        "dimension": dim,
+                        "found": False,
+                        "text": NO_EVIDENCE_TEXT,
+                        "citations": [],
+                        "note": "no_evidence",
+                    }
+                    for doc in docs
+                ],
+            }
+            for dim in dims
+        ]
+        return {"matrix": matrix_out, "conclusion": "", "differences": []}
+
+    # ============================================================
+    # 引用归属校验 / 降级
+    # ============================================================
+
+    def _validate_and_fill(
+        self,
+        parsed: Dict[str, Any],
+        docs: List[str],
+        dims: List[str],
+        candidates: Dict[Tuple[str, str], List[Candidate]],
+        ref_index: Optional[Dict[int, Candidate]] = None,
+    ) -> Dict[str, Any]:
+        parsed_rows = {
+            str(row.get("dimension")): row
+            for row in _as_list(parsed.get("matrix"))
+            if isinstance(row, dict)
+        }
+
+        matrix_out: List[Dict[str, Any]] = []
+        for dim in dims:
+            row = parsed_rows.get(dim) or {}
+            parsed_cells = {
+                str(c.get("doc_id")): c
+                for c in _as_list(row.get("cells"))
+                if isinstance(c, dict)
+            }
+            cells_out: List[Dict[str, Any]] = []
+
+            for doc in docs:
+                base = {"doc_id": doc, "dimension": dim}
+                cands = candidates.get((doc, dim), [])
+
+                # 无候选 chunk（或全部低于门槛）→ 不采信模型输出，直接 no_evidence
+                if not cands:
+                    cells_out.append(
+                        {
+                            **base,
+                            "found": False,
+                            "text": NO_EVIDENCE_TEXT,
+                            "citations": [],
+                            "note": "no_evidence",
+                        }
+                    )
+                    continue
+
+                cell = parsed_cells.get(doc) or {}
+                cand_by_id = {c.chunk_id: c for c in cands}
+
+                valid_citations: List[Dict[str, Any]] = []
+                seen: set[str] = set()
+                for item in _as_list(cell.get("citations")):
+                    cand = _resolve_citation_ref(item, cands, cand_by_id, ref_index)
+                    # 只有"属于该列文档"的候选才算合法引用（防张冠李戴）
+                    if cand is None or cand.doc_id != doc or cand.chunk_id in seen:
+                        continue
+                    seen.add(cand.chunk_id)
+                    valid_citations.append(cand.citation())
+
+                # 全部引用非法（含跨文档引用）→ 降级，标记 citation_doc_mismatch
+                if not valid_citations:
+                    cells_out.append(
+                        {
+                            **base,
+                            "found": False,
+                            "text": NO_EVIDENCE_TEXT,
+                            "citations": [],
+                            "note": "citation_doc_mismatch",
+                        }
+                    )
+                    continue
+
+                model_text = _scrub_hash_tokens(str(cell.get("text") or "").strip())
+                cells_out.append(
+                    {
+                        **base,
+                        "found": True,
+                        "text": model_text or NO_EVIDENCE_TEXT,
+                        "citations": valid_citations,
+                        "note": cell.get("note") or None,
+                    }
+                )
+
+            matrix_out.append({"dimension": dim, "cells": cells_out})
+
+        conclusion = _scrub_hash_tokens(str(parsed.get("conclusion") or "").strip())
+        differences = [
+            _scrub_hash_tokens(str(x).strip())
+            for x in _as_list(parsed.get("differences"))
+            if str(x).strip()
+        ]
+        differences = [d for d in differences if d]
+        return {"matrix": matrix_out, "conclusion": conclusion, "differences": differences}
+
+    # ============================================================
+    # 持久化（comparisons 表，由 app/db.py 建表）
+    # ============================================================
+
+    def _save(
+        self,
+        result: Dict[str, Any],
+        docs: List[str],
+        dims: List[str],
+        collection: str,
+        question: Optional[str],
+    ) -> str:
+        settings = get_settings()
+        db.init_db(self._db_path)
+        llm = self._get_llm()
+        model_name = (
+            getattr(llm, "model_name", "")
+            or getattr(llm, "model", "")
+            or settings.llm_model
+        )
+        comparison_id = db.new_id("cmp")
+        payload = {
+            "id": comparison_id,
+            "collection": collection,
+            "doc_ids_json": json.dumps(docs, ensure_ascii=False),
+            "dimensions_json": json.dumps(dims, ensure_ascii=False),
+            "question": question,
+            "result_json": json.dumps(result, ensure_ascii=False),
+            "model": str(model_name),
+            "created_at": db.utc_now(),
+        }
+        with db.session(self._db_path) as conn:
+            conn.execute(
+                "INSERT INTO comparisons "
+                "(id, collection, doc_ids_json, dimensions_json, question, result_json, model, created_at) "
+                "VALUES (:id, :collection, :doc_ids_json, :dimensions_json, :question, "
+                ":result_json, :model, :created_at)",
+                payload,
+            )
+        logger.info(f"对比结果已落库: {comparison_id}（{len(docs)} 篇 × {len(dims)} 维）")
+        return comparison_id
+
+    def get_comparison(self, comparison_id: str) -> Dict[str, Any]:
+        db.init_db(self._db_path)
+        with db.session(self._db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM comparisons WHERE id = ?", (comparison_id,)
+            ).fetchone()
+        if row is None:
+            raise ComparisonNotFoundError(f"对比记录不存在: {comparison_id}")
+        return _row_to_dict(row)
+
+    def list_recent(self, limit: int = 20) -> List[Dict[str, Any]]:
+        settings = get_settings()
+        limit = max(1, min(int(limit), settings.history_max_page_size))
+        db.init_db(self._db_path)
+        with db.session(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT id, doc_ids_json, dimensions_json, question, created_at "
+                "FROM comparisons ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [_row_to_summary(row) for row in rows]
+
+
+# ============================================================
+# 行 → 字典
+# ============================================================
+
+
+def _row_to_dict(row: Any) -> Dict[str, Any]:
+    data = dict(row)
+    data["doc_ids"] = json.loads(data.pop("doc_ids_json") or "[]")
+    data["dimensions"] = json.loads(data.pop("dimensions_json") or "[]")
+    data["result"] = json.loads(data.pop("result_json") or "{}")
+    return data
+
+
+def _row_to_summary(row: Any) -> Dict[str, Any]:
+    data = dict(row)
+    return {
+        "id": data["id"],
+        "doc_ids": json.loads(data.pop("doc_ids_json") or "[]"),
+        "dimensions": json.loads(data.pop("dimensions_json") or "[]"),
+        "question": data.get("question"),
+        "created_at": data["created_at"],
+    }
+
+
+@lru_cache(maxsize=1)
+def get_compare_service() -> CompareService:
+    """全局唯一对比服务实例（FastAPI 依赖注入用）"""
+    return CompareService()

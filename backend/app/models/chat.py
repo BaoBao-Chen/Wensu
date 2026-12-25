@@ -1,0 +1,66 @@
+"""对话相关 Pydantic 模型"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
+
+
+class ChatMessageModel(BaseModel):
+    role: str = Field(..., description="角色: system | user | assistant")
+    content: str = Field(..., description="消息内容")
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000, description="用户问题")
+    collection: Optional[str] = Field(None, description="知识库名,留空使用默认")
+    history: Optional[List[ChatMessageModel]] = Field(
+        default=None, description="对话历史 (可选)"
+    )
+    stream: bool = Field(default=False, description="是否流式返回")
+    conversation_id: Optional[str] = Field(
+        default=None,
+        description="阶段3：会话 ID；为空时复用/新建会话并回传 ID（不影响原有调用）",
+    )
+    session_key: Optional[str] = Field(
+        default=None,
+        description=(
+            "阶段3.1：客户端稳定标识（如前端固定 UUID）。未传 conversation_id 时，"
+            "同一 session_key 在 CONVERSATION_REUSE_WINDOW_MINUTES 内复用最近会话；"
+            "留空则由 UA + 客户端 IP + collection 哈希生成"
+        ),
+    )
+
+
+class CitationModel(BaseModel):
+    index: int
+    source: str
+    text_snippet: str
+    score: float
+    # 锚点字段（阶段2 起提供；老前端只读前四个字段，不受影响）
+    doc_id: str = ""
+    doc_name: str = ""
+    section_id: str = ""
+    section_title: str = ""
+    section_path: str = ""
+    page_start: Optional[int] = None
+    page_end: Optional[int] = None
+    chunk_id: str = ""
+    vector_score: Optional[float] = None
+
+
+class ChatResponse(BaseModel):
+    question: str
+    answer: str
+    citations: List[CitationModel]
+    no_context: bool = False
+    collection: str
+    verification: Optional[Dict[str, Any]] = None
+    retrieval: Optional[Dict[str, Any]] = None
+    conversation_id: Optional[str] = Field(
+        default=None, description="阶段3：本次问答写入的会话 ID（历史记录用）"
+    )
+    refused_by: str = Field(
+        default="none",
+        description="阶段4.1：拒答来自哪道闸——gate（证据门槛挡掉证据）/ answer（模型文本拒答）/ none",
+    )

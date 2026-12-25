@@ -1,0 +1,352 @@
+"""LangChain Retriever 适配层
+
+把现有 ``ChromaVectorStore.search`` 包成 LangChain 的 ``BaseRetriever``，
+并在这里完成"召回 → 语义重排 → 硬证据门槛"三步，供 LCEL 链直接使用。
+
+刻意不使用 ``langchain-chroma``：向量库仍是项目自己的 ``ChromaVectorStore``，
+本类只做协议适配，``_get_relevant_documents`` 内部走现有 ``search()``。
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence
+
+from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.documents import Document
+from langchain_core.retrievers import BaseRetriever
+from pydantic import ConfigDict, Field
+
+from app.core.embedder import BaseEmbedder
+from app.core.reranker import (
+    BaseReranker,
+    KeywordOverlapReranker,
+    RerankError,
+)
+from app.core.vector_store import ChromaVectorStore, SearchResult
+from app.utils.logger import logger
+
+
+@dataclass
+class EvidenceChunk:
+    """送进 prompt 的证据片段（index 即引用编号 [来源 X]）"""
+
+    index: int
+    chunk_id: str
+    text: str
+    score: float  # 最终排序分（语义重排分；降级时为组合分）
+    vector_score: float
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def doc_id(self) -> str:
+        return str(self.metadata.get("doc_id") or self.metadata.get("doc_code") or "")
+
+    @property
+    def section_title(self) -> str:
+        return str(self.metadata.get("section_title") or "")
+
+    @property
+    def section_path(self) -> str:
+        return str(self.metadata.get("section_path") or self.section_title)
+
+    @property
+    def page_start(self) -> Optional[int]:
+        value = self.metadata.get("page_start")
+        return int(value) if value not in (None, "", "None") else None
+
+    @property
+    def page_end(self) -> Optional[int]:
+        value = self.metadata.get("page_end")
+        return int(value) if value not in (None, "", "None") else None
+
+    def to_citation(self) -> Dict[str, Any]:
+        snippet = self.text[:200] + ("..." if len(self.text) > 200 else "")
+        return {
+            "index": self.index,
+            "source": self.metadata.get("source") or self.chunk_id,
+            "text_snippet": snippet,
+            "score": round(self.score, 4),
+            "doc_id": self.doc_id,
+            "section_title": self.section_title,
+            "section_path": self.section_path,
+            "page_start": self.page_start,
+            "page_end": self.page_end,
+            "chunk_id": self.chunk_id,
+            "vector_score": round(self.vector_score, 4),
+        }
+
+
+@dataclass
+class RetrievalOutcome:
+    """一次检索的完整结果与过程指标（用于 SSE 元数据与论文实验记录）"""
+
+    chunks: List[EvidenceChunk] = field(default_factory=list)
+    candidates: int = 0
+    rerank_model: str = ""
+    rerank_degraded: bool = False
+    rerank_reason: str = ""
+    rerank_latency_ms: float = 0.0
+    recall_latency_ms: float = 0.0
+    intent_latency_ms: Optional[float] = None
+    gate_threshold: float = 0.35
+    evidence_max_score: float = 0.0
+    evidence_passed: bool = False
+    # 阶段4.1：跨文档独立通道（分组召回）的标记与分组明细
+    cross_doc: bool = False
+    cross_doc_groups: Dict[str, int] = field(default_factory=dict)
+    cross_doc_docs_requested: List[str] = field(default_factory=list)
+    cross_doc_docs_matched: List[str] = field(default_factory=list)
+
+    @property
+    def has_evidence(self) -> bool:
+        return bool(self.chunks)
+
+    def metric(self) -> Dict[str, Any]:
+        payload = {
+            "candidates": self.candidates,
+            "kept": len(self.chunks),
+            "rerank_model": self.rerank_model,
+            "rerank_degraded": self.rerank_degraded,
+            "rerank_reason": self.rerank_reason,
+            "rerank_latency_ms": round(self.rerank_latency_ms, 1),
+            "recall_latency_ms": round(self.recall_latency_ms, 1),
+            "intent_latency_ms": (
+                round(self.intent_latency_ms, 1)
+                if self.intent_latency_ms is not None
+                else None
+            ),
+            "gate_threshold": self.gate_threshold,
+            "evidence_max_score": round(self.evidence_max_score, 4),
+            "evidence_passed": self.evidence_passed,
+        }
+        if self.cross_doc:
+            payload["cross_doc"] = True
+            payload["cross_doc_groups"] = dict(self.cross_doc_groups)
+            payload["cross_doc_docs_requested"] = list(self.cross_doc_docs_requested)
+            payload["cross_doc_docs_matched"] = list(self.cross_doc_docs_matched)
+        return payload
+
+
+class ThesisRetriever(BaseRetriever):
+    """向量召回 + 语义重排 + 证据门槛"""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    vector_store: Any = Field(..., description="ChromaVectorStore 实例")
+    embedder: Any = Field(..., description="嵌入器")
+    reranker: Optional[Any] = Field(default=None, description="语义重排器，None 则纯关键词")
+    top_k: int = Field(default=20, description="向量召回条数")
+    rerank_top_k: int = Field(default=6, description="重排后保留条数")
+    evidence_min_score: float = Field(default=0.35, description="硬证据门槛")
+    rerank_include_section_path: bool = Field(
+        default=True, description="送重排时是否拼接章节路径前缀（提升同文档内区分度）"
+    )
+
+    @staticmethod
+    def _rerank_text(candidate: SearchResult, include_path: bool) -> str:
+        if not include_path:
+            return candidate.text
+        path = (candidate.metadata or {}).get("section_path") or (
+            candidate.metadata or {}
+        ).get("section_title")
+        if not path:
+            return candidate.text
+        return f"章节：{path}\n{candidate.text}"
+
+    # ---- 核心：召回 → 重排 → 门槛 ----
+    def retrieve_with_meta(
+        self, query: str, collection: str
+    ) -> RetrievalOutcome:
+        if not query or not query.strip():
+            return RetrievalOutcome(gate_threshold=self.evidence_min_score)
+
+        t0 = time.perf_counter()
+        embedding = self.embedder.embed_query(query)
+        candidates: List[SearchResult] = self.vector_store.search(
+            collection_name=collection,
+            query_embedding=embedding,
+            top_k=self.top_k,
+        )
+        recall_ms = (time.perf_counter() - t0) * 1000
+        if not candidates:
+            return RetrievalOutcome(
+                gate_threshold=self.evidence_min_score,
+                recall_latency_ms=recall_ms,
+            )
+
+        texts = [
+            self._rerank_text(c, self.rerank_include_section_path) for c in candidates
+        ]
+        vector_scores = [c.score for c in candidates]
+        outcome = RetrievalOutcome(
+            candidates=len(candidates),
+            gate_threshold=self.evidence_min_score,
+            recall_latency_ms=recall_ms,
+        )
+
+        # 1) 语义重排；失败 / 未配置 → 关键词重排降级（不抛给上层）
+        if self.reranker is not None:
+            try:
+                result = self.reranker.rerank(query, texts, top_n=len(texts))
+                order = result.order
+                outcome.rerank_model = result.model
+                outcome.rerank_latency_ms = result.latency_ms
+                outcome.rerank_degraded = result.degraded
+                outcome.rerank_reason = result.reason
+            except RerankError as exc:
+                logger.warning(f"语义重排失败，降级为关键词重排: {exc}")
+                outcome.rerank_degraded = True
+                outcome.rerank_reason = f"rerank_error: {exc}"
+                order = KeywordOverlapReranker(vector_scores).rerank(
+                    query, texts
+                ).order
+                outcome.rerank_model = "keyword_overlap"
+        else:
+            outcome.rerank_degraded = True
+            outcome.rerank_reason = "rerank_disabled"
+            outcome.rerank_model = "keyword_overlap"
+            order = KeywordOverlapReranker(vector_scores).rerank(query, texts).order
+
+        # 2) 硬证据门槛：低于门槛一律丢弃，不再"凑数送 top-3"
+        kept: List[EvidenceChunk] = []
+        for idx, score in order:
+            if score < self.evidence_min_score:
+                continue
+            cand = candidates[idx]
+            kept.append(
+                EvidenceChunk(
+                    index=0,
+                    chunk_id=cand.chunk_id,
+                    text=cand.text,
+                    score=score,
+                    vector_score=vector_scores[idx],
+                    metadata=dict(cand.metadata or {}, source=cand.source),
+                )
+            )
+            if len(kept) >= self.rerank_top_k:
+                break
+
+        outcome.evidence_max_score = max((c.score for c in kept), default=0.0)
+        outcome.evidence_passed = bool(kept)
+        for i, chunk in enumerate(kept, start=1):
+            chunk.index = i
+        outcome.chunks = kept
+        logger.info(
+            f"召回 {outcome.candidates} → 重排 {len(order)} → 过门槛 {len(kept)}"
+            f"（{outcome.rerank_model}"
+            f"{', degraded' if outcome.rerank_degraded else ''}, "
+            f"max={outcome.evidence_max_score:.3f}）"
+        )
+        return outcome
+
+    # ---- 阶段4.1：跨文档对比通道（按文档分组召回 → 组内重排 → 组间合并）----
+    def retrieve_cross_doc(
+        self,
+        query: str,
+        collection: str,
+        doc_ids: Sequence[str],
+        per_doc_k: int = 3,
+        per_doc_candidates: int = 10,
+        entry_min_score: float = 0.35,
+    ) -> RetrievalOutcome:
+        """按文档分组的独立检索通道
+
+        门槛用 ``entry_min_score``（对应 ``compare_vector_min_score``）作用在**向量相似度**上，
+        不用 ``evidence_min_score``：后者是为"单文档问答是否有可答证据"标定的。
+        """
+        from app.core.cross_doc import grouped_search
+
+        grouped = grouped_search(
+            vector_store=self.vector_store,
+            embedder=self.embedder,
+            reranker=self.reranker,
+            query=query,
+            collection=collection,
+            doc_ids=doc_ids,
+            per_doc_candidates=per_doc_candidates,
+            per_doc_k=per_doc_k,
+            entry_min_score=entry_min_score,
+            include_section_path=self.rerank_include_section_path,
+        )
+        chunks: List[EvidenceChunk] = []
+        for i, hit in enumerate(grouped.hits, start=1):
+            chunks.append(
+                EvidenceChunk(
+                    index=i,
+                    chunk_id=hit.chunk_id,
+                    text=hit.text,
+                    score=hit.score,
+                    vector_score=hit.vector_score,
+                    metadata=dict(hit.metadata),
+                )
+            )
+        return RetrievalOutcome(
+            chunks=chunks,
+            candidates=grouped.candidates,
+            rerank_model=grouped.rerank_model,
+            rerank_degraded=grouped.rerank_degraded,
+            rerank_reason=grouped.rerank_reason,
+            rerank_latency_ms=grouped.rerank_latency_ms,
+            recall_latency_ms=grouped.recall_latency_ms,
+            gate_threshold=entry_min_score,
+            evidence_max_score=max((c.score for c in chunks), default=0.0),
+            evidence_passed=bool(chunks),
+            cross_doc=True,
+            cross_doc_groups=dict(grouped.groups),
+            cross_doc_docs_requested=list(grouped.docs_requested),
+            cross_doc_docs_matched=list(grouped.docs_matched),
+        )
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: Optional[CallbackManagerForRetrieverRun] = None
+    ) -> List[Document]:
+        if isinstance(query, dict):  # 兼容 invoke({"query": ...})
+            query = str(query.get("query") or query.get("input") or "")
+        collection = getattr(self, "_collection", None)
+        if not collection:
+            from app.config import get_settings
+
+            collection = get_settings().default_collection
+        outcome = self.retrieve_with_meta(str(query), collection)
+        docs: List[Document] = []
+        for chunk in outcome.chunks:
+            meta = dict(chunk.metadata)
+            meta.update(
+                {
+                    "index": chunk.index,
+                    "chunk_id": chunk.chunk_id,
+                    "doc_id": chunk.doc_id,
+                    "section_title": chunk.section_title,
+                    "page_start": chunk.page_start,
+                    "page_end": chunk.page_end,
+                    "score": chunk.score,
+                }
+            )
+            docs.append(Document(page_content=chunk.text, metadata=meta))
+        return docs
+
+    def with_collection(self, collection: str) -> "ThesisRetriever":
+        """返回绑定到指定 collection 的副本（BaseRetriever 的 invoke 无 collection 参数）"""
+        clone = self.model_copy(deep=False)
+        clone._collection = collection  # type: ignore[attr-defined]
+        return clone
+
+
+def build_langchain_retriever(
+    vector_store: ChromaVectorStore,
+    embedder: BaseEmbedder,
+    reranker: Optional[BaseReranker] = None,
+    top_k: int = 20,
+    rerank_top_k: int = 6,
+    evidence_min_score: float = 0.35,
+    rerank_include_section_path: bool = True,
+) -> ThesisRetriever:
+    return ThesisRetriever(
+        vector_store=vector_store,
+        embedder=embedder,
+        reranker=reranker,
+        top_k=top_k,
+        rerank_top_k=rerank_top_k,
+        evidence_min_score=evidence_min_score,
+        rerank_include_section_path=rerank_include_section_path,
+    )
