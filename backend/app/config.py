@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Literal
+from typing import Dict, List, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -96,6 +96,29 @@ class Settings(BaseSettings):
         description="硬证据门槛：重排得分低于该值的片段不送 LLM，低于门槛即拒答；"
         "2026-12-25 真实语料评测标定（82 可答 / 22 不可答），0.30 下 gold 进 prompt 0.8293、"
         "不可答门槛拒答率仍为 1.0，可答门槛误拒 0.0244",
+    )
+    # 分分支证据门槛：``{branch: 门槛值}``，空 dict = 全部走统一 ``evidence_min_score``。
+    # 评测结论：分数层分分支无收益（见实测报告），默认保持空，避免对小样本分支过拟合。
+    evidence_min_score_by_branch: Dict[str, float] = Field(
+        default_factory=dict,
+        description="按文档分支（text_layer/journal/ocr_markdown）覆盖证据门槛；空 = 统一阈值",
+    )
+
+    # ---- 阶段2：答案级支撑闸（生成后）----
+    # 总开关默认关闭：不静默改变线上默认行为；标定达标后可显式打开。
+    answer_support_gate_enabled: bool = Field(
+        default=False,
+        description="生成后答案级支撑闸：话题命中但断言定位不到原文时改判拒答；默认关闭",
+    )
+    supported_claim_min_ratio: float = Field(
+        default=0.35,
+        ge=0.0,
+        le=1.0,
+        description="支撑闸阈值：逐句支撑率低于该值判为支撑不足；取值由真实生成结果标定",
+    )
+    support_reject_on_unsupported_numbers: bool = Field(
+        default=True,
+        description="支撑闸是否把「答案含无法溯源的具体数值」也计为支撑不足",
     )
 
     # ---- 重排（SiliconFlow /v1/rerank）----

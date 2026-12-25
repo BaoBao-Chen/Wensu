@@ -24,6 +24,11 @@ NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 
 # 支撑度阈值：答案正文的字面二元组有多大比例能在引用片段里找到
 DEFAULT_MIN_SUPPORT = 0.35
+# 单句支撑阈值：一句答案的二元组被引用片段覆盖到该比例以上，即判该句有依据
+DEFAULT_SENTENCE_SUPPORT = 0.15
+
+# 句子切分：按句末标点 / 换行断开（标点保留在句尾）
+_SENTENCE_RE = re.compile(r"[^。！？；!?\n]+[。！？；!?]?")
 
 
 @dataclass
@@ -39,6 +44,9 @@ class VerificationResult:
     unsupported_claims: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
     answer: str = ""  # 清洗后的答案（非法引用已被剥离）
+    # 阶段2：逐句支撑率——能定位到被引 chunk 原文的句子数 / 总句子数
+    supported_claim_ratio: float = 0.0
+    unsupported_sentences: List[str] = field(default_factory=list)
 
     def metric(self) -> Dict[str, Any]:
         return {
@@ -48,7 +56,9 @@ class VerificationResult:
             "stripped_citations": self.stripped_citations,
             "bare_citations_stripped": self.bare_citations_stripped,
             "support_score": round(self.support_score, 3),
+            "supported_claim_ratio": round(self.supported_claim_ratio, 3),
             "unsupported_claims": self.unsupported_claims,
+            "unsupported_sentences": self.unsupported_sentences,
             "notes": self.notes,
         }
 
@@ -142,6 +152,11 @@ class AnswerVerifier:
             result.passed = False
             result.notes.append("low_support")
 
+        # 2.1) 逐句支撑：一句话是否能在被引片段里找到依据（二元组重合 + 句内数字可溯源）
+        result.supported_claim_ratio, result.unsupported_sentences = self._sentence_support(
+            body, cited_texts
+        )
+
         # 3) 数字核对：答案里的数字是否出现在任一引用片段（含其锚点信息）中
         if body.strip():
             pool_parts = list(cited_texts)
@@ -178,6 +193,42 @@ class AnswerVerifier:
         if not pool:
             return 0.0
         return len(ans_grams & pool) / len(ans_grams)
+
+    @classmethod
+    def _sentence_support(
+        cls, body: str, texts: Sequence[str], sentence_min: float = DEFAULT_SENTENCE_SUPPORT
+    ) -> Tuple[float, List[str]]:
+        """逐句核验：返回 ``(支撑率, 未被支撑的句子原文)``
+
+        一句判为"有依据"需同时满足：
+        - 二元组重合度 ≥ ``sentence_min``（话题/措辞能在原文找到）；
+        - 句内出现的数字都能在被引片段（含锚点）里找到。
+        空句不计入分母；答案为空时支撑率记 0.0。
+        """
+        pool_grams: set = set()
+        pool_text_parts: List[str] = []
+        for text in texts:
+            pool_grams |= _bigrams(text)
+            pool_text_parts.append(str(text))
+        pool_text = " ".join(pool_text_parts)
+
+        sentences = [s.strip() for s in _SENTENCE_RE.findall(body or "") if s.strip()]
+        if not sentences:
+            return 0.0, []
+
+        unsupported: List[str] = []
+        supported = 0
+        for sent in sentences:
+            grams = _bigrams(sent)
+            nums = [n for n in NUMBER_RE.findall(sent) if len(n) > 1]
+            nums_ok = all(n in pool_text for n in nums)
+            overlap = len(grams & pool_grams) / len(grams) if grams else 0.0
+            if grams and overlap >= sentence_min and nums_ok:
+                supported += 1
+            else:
+                unsupported.append(sent[:80])
+        ratio = supported / len(sentences)
+        return round(ratio, 3), unsupported
 
 
 def strip_citation_markers(text: str) -> Tuple[str, List[int]]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
@@ -138,10 +138,21 @@ class ThesisRetriever(BaseRetriever):
     reranker: Optional[Any] = Field(default=None, description="语义重排器，None 则纯关键词")
     top_k: int = Field(default=20, description="向量召回条数")
     rerank_top_k: int = Field(default=6, description="重排后保留条数")
-    evidence_min_score: float = Field(default=0.35, description="硬证据门槛")
+    evidence_min_score: float = Field(default=0.35, description="硬证据门槛（统一阈值）")
     rerank_include_section_path: bool = Field(
         default=True, description="送重排时是否拼接章节路径前缀（提升同文档内区分度）"
     )
+    # 分分支门槛：doc_id → branch 映射；branch → 覆盖门槛。两张表都为空时退化为统一阈值
+    branch_by_doc_id: Mapping[str, str] = Field(default_factory=dict)
+    evidence_min_score_by_branch: Mapping[str, float] = Field(default_factory=dict)
+
+    def _gate_for(self, metadata: Dict[str, Any]) -> float:
+        """按候选片段所属分支取门槛：分支命中覆盖表则用分支值，否则用统一阈值"""
+        doc_id = str(metadata.get("doc_id") or metadata.get("doc_code") or "")
+        branch = self.branch_by_doc_id.get(doc_id)
+        if branch and branch in self.evidence_min_score_by_branch:
+            return float(self.evidence_min_score_by_branch[branch])
+        return self.evidence_min_score
 
     @staticmethod
     def _rerank_text(candidate: SearchResult, include_path: bool) -> str:
@@ -208,12 +219,12 @@ class ThesisRetriever(BaseRetriever):
             outcome.rerank_model = "keyword_overlap"
             order = KeywordOverlapReranker(vector_scores).rerank(query, texts).order
 
-        # 2) 硬证据门槛：低于门槛一律丢弃，不再"凑数送 top-3"
+        # 2) 硬证据门槛：低于门槛一律丢弃，不再"凑数送 top-3"；门槛可按分支覆盖
         kept: List[EvidenceChunk] = []
         for idx, score in order:
-            if score < self.evidence_min_score:
-                continue
             cand = candidates[idx]
+            if score < self._gate_for(dict(cand.metadata or {})):
+                continue
             kept.append(
                 EvidenceChunk(
                     index=0,
@@ -340,6 +351,8 @@ def build_langchain_retriever(
     rerank_top_k: int = 6,
     evidence_min_score: float = 0.35,
     rerank_include_section_path: bool = True,
+    branch_by_doc_id: Optional[Mapping[str, str]] = None,
+    evidence_min_score_by_branch: Optional[Mapping[str, float]] = None,
 ) -> ThesisRetriever:
     return ThesisRetriever(
         vector_store=vector_store,
@@ -349,4 +362,6 @@ def build_langchain_retriever(
         rerank_top_k=rerank_top_k,
         evidence_min_score=evidence_min_score,
         rerank_include_section_path=rerank_include_section_path,
+        branch_by_doc_id=dict(branch_by_doc_id or {}),
+        evidence_min_score_by_branch=dict(evidence_min_score_by_branch or {}),
     )

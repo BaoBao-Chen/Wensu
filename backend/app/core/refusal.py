@@ -7,8 +7,11 @@
 - **answer 闸（答案层）**：证据过了门槛、也确实送进了 prompt，但模型自己判断
   "资料没覆盖这个问题"，在答案开头声明答不了。这才是实际起作用的主闸。
 
-因此每个回答都要带 `refused_by ∈ {gate, answer, none}`，否则论文里会被质疑
+因此每个回答都要带 `refused_by ∈ {gate, answer, support, none}`，否则论文里会被质疑
 "拒答是靠调阈值实现的"——实测恰恰相反：门槛一次都没触发，全部拒答来自模型。
+
+阶段2（答案级支撑闸）：证据过了门槛、模型也没有文本拒答，但答案里的断言
+定位不到被引片段（话题命中、答案实体缺失）时，改判为 ``support`` 拒答。
 """
 from __future__ import annotations
 
@@ -33,7 +36,11 @@ REFUSAL_PREFIX_CHARS = 40
 
 GATE = "gate"
 ANSWER = "answer"
+SUPPORT = "support"
 NONE = "none"
+
+# 全部合法拒答来源（供校验/评测侧做白名单判断）
+REFUSAL_SOURCES: tuple[str, ...] = (GATE, ANSWER, SUPPORT, NONE)
 
 
 def looks_refusal(answer: Optional[str]) -> bool:
@@ -44,12 +51,18 @@ def looks_refusal(answer: Optional[str]) -> bool:
     return any(marker in head for marker in REFUSAL_MARKERS)
 
 
-def classify_refusal(gate_refused: bool, answer: Optional[str]) -> str:
-    """给出 ``refused_by``：gate（无证据）> answer（模型文本拒答）> none"""
+def classify_refusal(
+    gate_refused: bool,
+    answer: Optional[str],
+    support_refused: bool = False,
+) -> str:
+    """给出 ``refused_by``：gate（无证据）> answer（模型文本拒答）> support（支撑闸）> none"""
     if gate_refused:
         return GATE
     if looks_refusal(answer):
         return ANSWER
+    if support_refused:
+        return SUPPORT
     return NONE
 
 
@@ -60,14 +73,10 @@ def refused_by_of(payload: Any) -> str:
     """
     if isinstance(payload, dict):
         value = payload.get("refused_by")
-        if value in (GATE, ANSWER, NONE):
+        if value in REFUSAL_SOURCES:
             return str(value)
         verification = payload.get("verification") or {}
-        if isinstance(verification, dict) and verification.get("refused_by") in (
-            GATE,
-            ANSWER,
-            NONE,
-        ):
+        if isinstance(verification, dict) and verification.get("refused_by") in REFUSAL_SOURCES:
             return str(verification["refused_by"])
         if payload.get("no_context"):
             return GATE

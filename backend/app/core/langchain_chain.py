@@ -65,6 +65,8 @@ class RagChain:
         self.settings = get_settings()
         self.prompt_manager = prompt_manager or PromptManager(prompts_dir="prompts")
         self._llm = llm
+        # LLM 调用记账：调用次数 / 输入 token / 输出 token（评测侧汇总费用用）
+        self.usage: Dict[str, int] = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
 
         system_text = self.prompt_manager.get("rag_qa_system")
         human_text = to_lc_template(self.prompt_manager.get("rag_qa"))
@@ -107,6 +109,21 @@ class RagChain:
         """LCEL 链：prompt → llm → 文本"""
         return self.prompt | self.llm | self.parser
 
+    def _llm_chain(self):
+        """不带输出解析器的链：保留 AIMessage 以便读取 usage 记账"""
+        return self.prompt | self.llm
+
+    def _accumulate(self, message: Any) -> None:
+        """累计一次 LLM 调用的次数与 token（无 usage 分片时记 0，不报错）"""
+        meta = getattr(message, "usage_metadata", None) or {}
+        self.usage["calls"] += 1
+        self.usage["input_tokens"] += int(meta.get("input_tokens") or 0)
+        self.usage["output_tokens"] += int(meta.get("output_tokens") or 0)
+
+    def reset_usage(self) -> None:
+        """清零记账（评测分批次时用）"""
+        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+
     # ---- 消息组装 ----
     def _payload(
         self,
@@ -127,7 +144,9 @@ class RagChain:
         question: str,
         history: Optional[Sequence[Any]] = None,
     ) -> str:
-        return self.chain().invoke(self._payload(evidence, question, history))
+        msg = self._llm_chain().invoke(self._payload(evidence, question, history))
+        self._accumulate(msg)
+        return self.parser.invoke(msg)
 
     def stream(
         self,
@@ -135,9 +154,13 @@ class RagChain:
         question: str,
         history: Optional[Sequence[Any]] = None,
     ) -> Iterator[str]:
-        for token in self.chain().stream(self._payload(evidence, question, history)):
-            if token:
-                yield token
+        for chunk in self._llm_chain().stream(
+            self._payload(evidence, question, history)
+        ):
+            self._accumulate(chunk)
+            text = self.parser.invoke(chunk)
+            if text:
+                yield text
 
     async def astream(
         self,
@@ -145,11 +168,13 @@ class RagChain:
         question: str,
         history: Optional[Sequence[Any]] = None,
     ) -> AsyncIterator[str]:
-        async for token in self.chain().astream(
+        async for chunk in self._llm_chain().astream(
             self._payload(evidence, question, history)
         ):
-            if token:
-                yield token
+            self._accumulate(chunk)
+            text = await self.parser.ainvoke(chunk)
+            if text:
+                yield text
 
 
 def _to_messages(history: Optional[Sequence[Any]]) -> List[BaseMessage]:

@@ -24,6 +24,7 @@ from app.core.refusal import (
     GATE as REFUSAL_GATE,
     NONE as REFUSAL_NONE,
     classify_refusal,
+    looks_refusal,
 )
 from app.core.reranker import BaseReranker, build_reranker
 from app.core.retriever import Retriever
@@ -174,6 +175,7 @@ class RAGEngine:
                 rerank_top_k=settings.rerank_top_k,
                 evidence_min_score=settings.evidence_min_score,
                 rerank_include_section_path=settings.rerank_include_section_path,
+                evidence_min_score_by_branch=settings.evidence_min_score_by_branch,
             )
 
     @property
@@ -568,13 +570,40 @@ class RAGEngine:
 
     @staticmethod
     def _attach_refused_by(
-        verification: Optional[Dict[str, Any]], gate_refused: bool, answer: str
+        verification: Optional[Dict[str, Any]],
+        gate_refused: bool,
+        answer: str,
+        support_refused: bool = False,
     ) -> Dict[str, Any]:
         """把 ``refused_by`` 写进 verification 载荷（流式/非流式共用一处判定）"""
-        verdict = classify_refusal(gate_refused, answer)
+        verdict = classify_refusal(gate_refused, answer, support_refused)
         payload: Dict[str, Any] = dict(verification or {})
         payload["refused_by"] = verdict
         return payload
+
+    # 阶段2：答案级支撑闸话术（话题命中、答案实体缺失时使用）
+    SUPPORT_REFUSAL_TEXT = (
+        "检索到的片段只覆盖了相关话题，没有包含能回答这个问题的具体内容；"
+        "为避免给出无依据的结论，我先不作答。你可以把问题指向具体章节或指标，我再查一遍。"
+    )
+
+    def _support_refused(self, verification: VerificationResult) -> bool:
+        """阶段2 判定：答案断言定位不到被引片段时改判支撑不足
+
+        开关关闭时一律不触发；触发条件（满足其一）：
+        - 逐句支撑率低于 ``supported_claim_min_ratio``；
+        - 配置允许时，答案含无法溯源的具体数值。
+        """
+        if not self.settings.answer_support_gate_enabled:
+            return False
+        if verification.supported_claim_ratio < self.settings.supported_claim_min_ratio:
+            return True
+        if (
+            self.settings.support_reject_on_unsupported_numbers
+            and verification.unsupported_claims
+        ):
+            return True
+        return False
 
     @staticmethod
     def _post_gen_timings(
@@ -628,11 +657,19 @@ class RAGEngine:
             )
 
         verification = self._verify(raw, outcome.chunks, citations)
-        refused_by = classify_refusal(False, verification.answer)
-        metric = self._attach_refused_by(verification.metric(), False, verification.answer)
+        support_refused = self._support_refused(verification)
+        metric = self._attach_refused_by(
+            verification.metric(), False, verification.answer, support_refused
+        )
+        answer_text = verification.answer
+        if support_refused and not looks_refusal(verification.answer):
+            # 模型已文本拒答时保留其原话；否则换成支撑闸可读话术
+            metric["notes"].append("support_gate_refusal")
+            answer_text = self.SUPPORT_REFUSAL_TEXT
+        refused_by = classify_refusal(False, verification.answer, support_refused)
         return RAGAnswer(
             question=question,
-            answer=verification.answer,
+            answer=answer_text,
             citations=citations,
             no_context=False,
             verification=metric,
@@ -720,9 +757,15 @@ class RAGEngine:
         verification = self._verify("".join(buffer), outcome.chunks, citations)
         crosscheck_finished = time.perf_counter()
         crosscheck_ms = (crosscheck_finished - t_cross) * 1000
+        support_refused = self._support_refused(verification)
+        stream_metric = self._attach_refused_by(
+            verification.metric(), False, verification.answer, support_refused
+        )
+        if support_refused:
+            stream_metric["notes"].append("support_gate_refusal")
         yield {
             "type": "verification",
-            "data": self._attach_refused_by(verification.metric(), False, verification.answer),
+            "data": stream_metric,
         }
         # 生成后三步的实测耗时：校验完成后再补发，由路由层回填进第二段 steps 帧
         yield {
@@ -779,9 +822,15 @@ class RAGEngine:
         verification = self._verify("".join(buffer), outcome.chunks, citations)
         crosscheck_finished = time.perf_counter()
         crosscheck_ms = (crosscheck_finished - t_cross) * 1000
+        support_refused = self._support_refused(verification)
+        async_metric = self._attach_refused_by(
+            verification.metric(), False, verification.answer, support_refused
+        )
+        if support_refused:
+            async_metric["notes"].append("support_gate_refusal")
         yield {
             "type": "verification",
-            "data": self._attach_refused_by(verification.metric(), False, verification.answer),
+            "data": async_metric,
         }
         yield {
             "type": "step_timings",
