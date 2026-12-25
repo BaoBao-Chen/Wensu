@@ -1,0 +1,352 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  BookOpen,
+  Columns2,
+  Download,
+  File,
+  FileText,
+  Filter,
+  Grid3x3,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import { useChapters, useDocuments, useStats } from '@/api/queries'
+import { useUiStore } from '@/store/uiStore'
+import { API_MODE } from '@/api/http'
+import type { DocumentSummary, DocStatus } from '@/api/types'
+import { formatRelativeTime } from '@/lib/utils'
+
+/** 附加标签 / 相对时间仅用于 mock 演示；真实接口字段缺口见 docs/frontend-scaffold.md */
+const EXTRA_TAGS: Record<string, string[]> = {
+  doc_01: ['主文档', '含 18 张图表'],
+  doc_02: ['对比文献'],
+  doc_03: ['参考文献'],
+  doc_04: ['页眉页脚剔除'],
+  doc_05: ['中文学位论文'],
+}
+
+const UPLOADS = [
+  { name: '外语学习倦怠与人格特征的相关性研究_彭晓红.pdf', pc: '78%', w: '78%', orange: true },
+  { name: '英语专业本科毕业论文文献综述体裁分析_张雅珺.pdf', pc: '完成', w: '100%', orange: false },
+  { name: '论微信对大学生思想政治教育的影响研究_李海清.pdf', pc: '34%', w: '34%', orange: false },
+]
+
+const SEGS: { label: string; status: DocStatus | undefined }[] = [
+  { label: '全部', status: undefined },
+  { label: '已解析', status: 'indexed' },
+  { label: '解析中', status: 'parsing' },
+  { label: '失败', status: 'failed' },
+]
+
+function docPill(doc: DocumentSummary): { cls: string; text: string } {
+  switch (doc.status) {
+    case 'indexed':
+      return { cls: 'jade', text: '已解析' }
+    case 'needs_ocr':
+      return { cls: 'gray', text: '扫描件 · 待 OCR' }
+    case 'failed':
+      return { cls: 'red', text: '解析失败' }
+    default:
+      return { cls: 'orange', text: `解析中 ${doc.progress}%` }
+  }
+}
+
+const IN_FLIGHT: DocStatus[] = ['pending', 'parsing', 'cleaning', 'chunking', 'embedding']
+
+/** 纯图扫描件待 OCR：无可检索章节与片段 */
+function isOcrPending(doc: DocumentSummary | undefined): boolean {
+  if (!doc) return false
+  return doc.status === 'needs_ocr'
+}
+
+/** 解析进行中（非终态） */
+function isInFlight(doc: DocumentSummary | undefined): boolean {
+  if (!doc) return false
+  return IN_FLIGHT.includes(doc.status)
+}
+
+export function LibraryPage() {
+  const [seg, setSeg] = useState(0)
+  const [keyword, setKeyword] = useState('')
+  const selectedDocId = useUiStore((s) => s.selectedDocId)
+  const selectDoc = useUiStore((s) => s.selectDoc)
+
+  const { data: docs, isLoading, isError } = useDocuments({
+    query: keyword || undefined,
+    status: SEGS[seg].status,
+    pageSize: 100,
+  })
+  const { data: stats } = useStats()
+  const { data: chapters } = useChapters(selectedDocId)
+
+  const selected = docs?.find((d) => d.doc_id === selectedDocId)
+  const activeChapter = chapters?.find((c) => c.section_id === 'ch3')
+  const ocrPending = isOcrPending(selected)
+  const inFlight = isInFlight(selected)
+
+  // 当前选中项不在列表中时，默认选中第一篇（优先已解析）
+  useEffect(() => {
+    if (!docs || docs.length === 0 || selected) return
+    const firstIndexed = docs.find((d) => d.status === 'indexed') ?? docs[0]
+    selectDoc(firstIndexed.doc_id)
+  }, [docs, selected, selectDoc])
+
+  const indexedCount = docs?.filter((d) => d.status === 'indexed').length ?? 0
+
+  const extraTags = useMemo(
+    () => (API_MODE === 'mock' ? EXTRA_TAGS : {}),
+    [],
+  )
+
+  return (
+    <section className="view">
+      <div className="page-head">
+        <div>
+          <span className="eyebrow">Documents · 毕设资料</span>
+          <h1 className="page-title">文档库</h1>
+          <p className="page-sub">
+            上传后的文档会自动完成版面还原、章节识别与向量化，解析结果可直接用于问答与对比。
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn">
+            <RefreshCw size={16} />
+            重建索引
+          </button>
+          <button className="btn primary">
+            <Upload size={16} />
+            批量上传
+          </button>
+        </div>
+      </div>
+
+      <div className="stats">
+        <div className="stat">
+          <b>{stats?.documents ?? docs?.length ?? 12}</b>
+          <span>篇文档</span>
+          <i className="bar" style={{ width: '82%' }} />
+        </div>
+        <div className="stat">
+          <b>{stats?.chapters ?? 0}</b>
+          <span>个章节</span>
+          <i className="bar" style={{ width: '64%' }} />
+        </div>
+        <div className="stat">
+          <b>{(stats?.chunks ?? 0).toLocaleString('en-US')}</b>
+          <span>向量片段</span>
+          <i className="bar" style={{ width: '46%' }} />
+        </div>
+        <div className="stat">
+          <b>{indexedCount} / {docs?.length ?? stats?.documents ?? 12}</b>
+          <span>已完成解析</span>
+          <i className="bar" style={{ width: '75%' }} />
+        </div>
+      </div>
+
+      <div className="dropzone">
+        <div className="dz-ico">
+          <Upload size={22} />
+        </div>
+        <div className="dz-txt">
+          <h4>
+            把 PDF / Word 拖到这里，或 <span style={{ color: 'var(--orange-d)', cursor: 'pointer' }}>选择文件</span>
+          </h4>
+          <p>
+            单文件 ≤ 80 MB，支持批量 · 自动识别<b>目录、图表、公式</b>与页眉页脚
+          </p>
+        </div>
+        <div className="dz-files">
+          {UPLOADS.map((u) => (
+            <div className="up" key={u.name}>
+              <span className="nm">{u.name}</span>
+              <span className="track">
+                <i className={u.orange ? 'o' : ''} style={{ width: u.w }} />
+              </span>
+              <span className="pc">{u.pc}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="toolbar">
+        <div className="seg">
+          {SEGS.map((s, i) => (
+            <button key={s.label} className={seg === i ? 'on' : ''} onClick={() => setSeg(i)}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <div className="search">
+          <Search size={15} />
+          <input
+            placeholder="搜索文档名或章节"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+          />
+        </div>
+        <div className="right">
+          <button className="chip-filter on">
+            <Filter size={13} />
+            按上传时间
+          </button>
+          <button className="icon-btn" style={{ border: '1px solid var(--line)', background: '#fff' }}>
+            <Grid3x3 size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div className="lib">
+        <div className="doc-list">
+          {isError && <div className="sp-empty">文档列表加载失败，稍后重试。</div>}
+          {!isError && isLoading && <div className="sp-empty">正在加载文档…</div>}
+          {!isError && !isLoading && docs?.length === 0 && (
+            <div className="sp-empty">没有匹配「{keyword}」的文档。</div>
+          )}
+          {docs?.map((doc) => {
+            const pill = docPill(doc)
+            const extra = extraTags[doc.doc_id] ?? []
+            const cardOcr = isOcrPending(doc)
+            const cardFlight = isInFlight(doc)
+            return (
+              <div
+                key={doc.doc_id}
+                className={`doc-card ${selectedDocId === doc.doc_id ? 'on' : ''}`}
+                onClick={() => selectDoc(doc.doc_id)}
+              >
+                <div className={`doc-ico ${doc.file_type === 'docx' ? 'word' : ''}`}>
+                  <File size={14} />
+                  <span>{doc.file_type.toUpperCase()}</span>
+                </div>
+                <div className="doc-main">
+                  <div className="doc-title">{doc.doc_name}</div>
+                  <div className="doc-sub">
+                    <span>{doc.pages != null ? `${doc.pages} 页` : '页数 —'}</span>
+                    <i className="sep" />
+                    <span>{doc.words ? `${(doc.words / 10000).toFixed(1)} 万字` : '字数 —'}</span>
+                    <i className="sep" />
+                    <span>{cardOcr ? '待 OCR' : cardFlight ? '识别中' : `${doc.chapters} 章`}</span>
+                    <i className="sep" />
+                    <span>{cardOcr || cardFlight ? '0 片段' : `${doc.chunks.toLocaleString('en-US')} 片段`}</span>
+                    <i className="sep" />
+                    <span>{formatRelativeTime(doc.uploaded_at)}</span>
+                  </div>
+                  <div className="doc-tags">
+                    <span className={`pill ${pill.cls}`}>
+                      {doc.status === 'parsing' && <i className="live" />}
+                      {pill.text}
+                    </span>
+                    {extra.map((t) => (
+                      <span key={t} className="pill gray">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="doc-act" onClick={(e) => e.stopPropagation()}>
+                  <button className="icon-btn" title="章节总结">
+                    <FileText size={15} />
+                  </button>
+                  <button className="icon-btn" title="加入对比">
+                    <Columns2 size={15} />
+                  </button>
+                  <button className="icon-btn" title="导出">
+                    <Download size={15} />
+                  </button>
+                  <button className="icon-btn del" title="删除">
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="panel">
+          <div className="panel-head">
+            <BookOpen size={15} style={{ color: 'var(--jade)' }} />
+            <div className="t">章节结构</div>
+            <span className="pill jade">{selected?.chapters ?? chapters?.length ?? 0} 章</span>
+          </div>
+          <div className="panel-body">
+            <div
+              style={{
+                fontSize: 11.5,
+                color: 'var(--ink-3)',
+                lineHeight: 1.6,
+                marginBottom: 10,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {selected?.doc_name ?? '选择左侧文档查看章节'}
+            </div>
+            <div className="chap-tools">
+              <button className="btn sm">
+                <Sparkles size={15} />
+                生成全文总结
+              </button>
+              <button className="btn sm ghost">
+                <Download size={15} />
+              </button>
+            </div>
+
+            {ocrPending ? (
+              <div className="chap ocr-note">
+                <span className="nm">
+                  该文档为纯图扫描件，尚未完成 OCR，暂无可检索章节；OCR 完成后章节结构会出现在这里。
+                </span>
+              </div>
+            ) : inFlight ? (
+              <div className="chap ocr-note">
+                <span className="nm">文档正在解析中，章节结构待解析完成后展示。</span>
+              </div>
+            ) : (
+              <>
+                {chapters?.map((chap, i) => (
+                  <div
+                    key={chap.section_id}
+                    className={`chap ${activeChapter?.section_id === chap.section_id ? 'on' : ''}`}
+                    onClick={() => undefined}
+                  >
+                    <span className="no">{String(i + 1).padStart(2, '0')}</span>
+                    <span className="nm">{chap.title}</span>
+                    <span className="pg">p.{chap.page_start}</span>
+                    {chap.has_summary && chap.summary && (
+                      <div className="sum">{chap.summary}</div>
+                    )}
+                  </div>
+                ))}
+                {chapters?.length === 0 && (
+                  <div className="chap ocr-note">
+                    <span className="nm">暂无章节数据，等待解析完成。</span>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="sum-card">
+              <div className="lbl">本章一句话摘要</div>
+              <p>
+                {activeChapter?.summary ?? '本章摘要尚未生成，点击「生成全文总结」由模型按目录逐章提炼。'}
+              </p>
+              <div className="sum-foot">
+                <button className="btn sm">
+                  <FileText size={15} />
+                  复制
+                </button>
+                <button className="btn sm">
+                  <Download size={15} />
+                  导出本章
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}

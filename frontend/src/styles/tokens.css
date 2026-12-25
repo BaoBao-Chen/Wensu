@@ -1,0 +1,52 @@
+/* ============================================================
+   文溯 WenSu — 设计令牌（取自原型 index.html :root）
+   主色：青绿 #215A59 / 凌霄 #ED723F
+   所有组件只允许引用此处变量，禁止散落十六进制值
+   ============================================================ */
+:root {
+  /* 青绿主色阶 */
+  --jade: #215a59;
+  --jade-d: #173f3e;
+  --jade-dd: #102c2b;
+  --jade-l: #2e7370;
+  --jade-soft: #4e9490;
+  --jade-05: #eff4f2;
+  --jade-10: #e1ebe8;
+
+  /* 凌霄强调色阶 */
+  --orange: #ed723f;
+  --orange-d: #d25c2b;
+  --orange-05: #fdf4ee;
+  --orange-10: #fbe4d7;
+
+  /* 点缀与底色 */
+  --gold: #b99a63;
+  --paper: #faf8f2;
+  --paper-2: #f4f1e8;
+  --paper-3: #efebe0;
+  --white: #ffffff;
+
+  /* 墨色文字阶 */
+  --ink: #18211f;
+  --ink-2: #4b5956;
+  --ink-3: #7e8d89;
+  --ink-4: #a3afac;
+
+  /* 描边 */
+  --line: #e5e1d6;
+  --line-2: #d8d3c6;
+  --line-soft: #efece3;
+
+  /* 语义色 */
+  --red: #b7503a;
+
+  /* 字体：本地系统回退优先，离线可用 */
+  --serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+  --sans: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+
+  /* 阴影（浅阴影，不靠重投影分层） */
+  --sh-1: 0 1px 2px rgba(24, 33, 31, 0.04), 0 6px 16px -10px rgba(24, 33, 31, 0.16);
+  --sh-2: 0 2px 6px rgba(24, 33, 31, 0.05), 0 18px 40px -26px rgba(23, 63, 62, 0.45);
+  --sh-3: 0 24px 60px -30px rgba(23, 63, 62, 0.55);
+}

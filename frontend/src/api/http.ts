@@ -1,0 +1,108 @@
+/** 统一 fetch 封装：错误体按契约解析为 {detail} */
+
+export const API_BASE: string = (import.meta.env.VITE_API_BASE as string) ?? '/api'
+
+/** mock / real 切换；mock 时 queries 层全部走本地数据，不发网络请求 */
+export const API_MODE: 'mock' | 'real' =
+  ((import.meta.env.VITE_API_MODE as string) ?? 'mock') === 'real' ? 'real' : 'mock'
+
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT'
+  body?: unknown
+  query?: Record<string, string | number | boolean | undefined>
+  headers?: Record<string, string>
+}
+
+function buildQuery(query?: RequestOptions['query']): string {
+  if (!query) return ''
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === '') continue
+    params.set(key, typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value))
+  }
+  const qs = params.toString()
+  return qs ? `?${qs}` : ''
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = 'GET', body, query, headers } = options
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}${buildQuery(query)}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch (err) {
+    throw new ApiError(err instanceof Error ? err.message : '网络请求失败', 0)
+  }
+
+  if (!res.ok) {
+    let detail = `请求失败（${res.status}）`
+    try {
+      const json = (await res.json()) as { detail?: string | object }
+      if (json.detail !== undefined) {
+        detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail)
+      }
+    } catch {
+      // 非 JSON 错误体，保留默认文案
+    }
+    throw new ApiError(detail, res.status)
+  }
+
+  if (res.status === 204) return undefined as T
+  return (await res.json()) as T
+}
+
+/** 从 Content-Disposition 解析文件名（优先 RFC 5987 filename*，回退 filename） */
+function fileNameFromDisposition(res: Response, fallback: string): string {
+  const header = res.headers.get('content-disposition') ?? ''
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (star?.[1]) return decodeURIComponent(star[1])
+  const plain = /filename="?([^";]+)"?/i.exec(header)
+  if (plain?.[1]) return plain[1]
+  return fallback
+}
+
+/** 以二进制流请求接口（导出文件下载用）；失败按 ApiError 抛出 */
+export async function requestBlob(
+  path: string,
+  options: RequestOptions = {},
+): Promise<{ blob: Blob; filename: string }> {
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
+      method: options.method ?? 'POST',
+      headers: options.headers ?? {},
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    })
+  } catch (err) {
+    throw new ApiError(err instanceof Error ? err.message : '网络请求失败', 0)
+  }
+  if (!res.ok) {
+    let detail = `导出失败（${res.status}）`
+    try {
+      const json = (await res.json()) as { detail?: string | object }
+      if (json.detail !== undefined) {
+        detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail)
+      }
+    } catch {
+      // 非 JSON 错误体
+    }
+    throw new ApiError(detail, res.status)
+  }
+  const blob = await res.blob()
+  return { blob, filename: fileNameFromDisposition(res, 'export.bin') }
+}
