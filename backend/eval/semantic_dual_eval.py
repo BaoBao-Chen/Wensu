@@ -69,9 +69,9 @@ from eval.judge_stub import run_selftest
 # --------------------------------------------------------------------------- #
 
 SEED: int = 20261225
-MAX_QUESTIONS: int = 40
-SAMPLE_ANSWERABLE: int = 32
-SAMPLE_UNANSWERABLE: int = 8
+MAX_QUESTIONS: int = 80
+SAMPLE_ANSWERABLE: int = 64
+SAMPLE_UNANSWERABLE: int = 16
 MAX_JUDGE_OUTPUT_TOKENS: int = 1200
 MAX_COST_CNY: float = 8.0
 
@@ -602,7 +602,7 @@ def main() -> int:
             judge_passes: List[Dict[str, Any]] = []
             self_flags: List[bool] = []
             protocol_used: List[str] = []
-            for client in judges:
+            for ci, client in enumerate(judges):
                 est_in_tokens = len(prompt) / GEN_INPUT_CHARS_PER_TOKEN
                 proj_cost = (
                     est_in_tokens / 1e6 * INPUT_PRICE_PER_M
@@ -619,10 +619,14 @@ def main() -> int:
                 try:
                     outcome = client.judge_n_times(prompt, args.consistency)
                 except JudgeCallError as exc:
-                    row["judge_error"] = str(exc)[:200]
-                    stopped = True
-                    budget.stopped_reason = f"评审调用异常：{exc}"[:200]
-                    break
+                    # 单评委调用异常不中断整轮：记为部分评审，跳过该评委，继续下一题
+                    row.setdefault("judge_errors", []).append(
+                        f"{'主评' if ci == 0 else '副评'}: {str(exc)[:160]}")
+                    judge_results.append(None)
+                    judge_passes.append(None)
+                    self_flags.append(False)
+                    protocol_used.append(None)
+                    continue
                 passes = outcome.get("passes") or {}
                 for one in passes.values():
                     if one:

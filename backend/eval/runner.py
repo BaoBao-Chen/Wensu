@@ -213,6 +213,9 @@ class AnswerRunner:
                 from app.core.reranker import build_reranker
 
                 reranker = build_reranker()
+        from app.config import get_settings
+
+        settings = get_settings()
         self.engine.lc_retriever = build_langchain_retriever(
             vector_store=self.engine.vector_store,
             embedder=self.engine.embedder,
@@ -221,6 +224,7 @@ class AnswerRunner:
             rerank_top_k=cfg.rerank_top_k,
             evidence_min_score=cfg.gate,
             rerank_include_section_path=cfg.include_section_path,
+            evidence_min_score_by_branch=settings.evidence_min_score_by_branch,
         )
 
     def answer(self, question: str, collection: str) -> Dict[str, Any]:

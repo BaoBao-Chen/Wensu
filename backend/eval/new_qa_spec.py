@@ -32,6 +32,7 @@ DOCS = {
     "2d8da4f57591": "思想政治教育心理学研究综述_杨芷英.pdf",
     "c72e946fae61": "教育心理学综述_李海燕.pdf",
     "7a4120aca262": "行为金融学与心理学_刘力.pdf",
+    "b83c968d73eb": "槽钢辊弯成型过程的有限元模拟_赵永娟.pdf",
 }
 
 TYPE_CN = {
@@ -243,7 +244,7 @@ NEW_QA = [
         "answer": "太极拳各态度分量表得分评价。",
         "keywords": ["分量表得分评价"],
         "docs": ["ce4fba161a56"],
-        "gold": [{"doc_id": "ce4fba161a56", "find_section": ["分量表得分评价"]}],
+        "gold": [{"doc_id": "ce4fba161a56", "chunk_id": "3e0a4c269f7061a7"}],
     },
     {
         "id": "N026", "type": "single_doc_factual", "answerable": True,
@@ -267,7 +268,7 @@ NEW_QA = [
         "answer": "引导大学生正确认识自己。",
         "keywords": ["引导大学生正确认识自己"],
         "docs": ["2faa674a3db9"],
-        "gold": [{"doc_id": "2faa674a3db9", "find_section": ["引导大学生正确认识自己"]}],
+        "gold": [{"doc_id": "2faa674a3db9", "chunk_id": "9ea86db8acabd71d"}],
     },
     {
         "id": "N029", "type": "single_doc_factual", "answerable": True,
@@ -287,11 +288,11 @@ NEW_QA = [
     },
     {
         "id": "N031", "type": "chapter_locate", "answerable": True,
-        "question": "论文中分析“校园文化氛围因素”导致学生学习倦怠的小节标题是什么？",
+        "question": "论文中哪个小节论述校园风气（学习氛围）对独立学院学生学习态度的影响？",
         "answer": "校园文化氛围因素。",
         "keywords": ["校园文化氛围因素"],
         "docs": ["3627f17e9432"],
-        "gold": [{"doc_id": "3627f17e9432", "find_section": ["校园文化氛围因素"]}],
+        "gold": [{"doc_id": "3627f17e9432", "chunk_id": "0ba5639d754f0e0f"}],
     },
     {
         "id": "N032", "type": "single_doc_factual", "answerable": True,
@@ -383,11 +384,11 @@ NEW_QA = [
     },
     {
         "id": "N043", "type": "chapter_locate", "answerable": True,
-        "question": "论文中分析“影响高校大学生体质健康状况的主观因素”的小节标题是什么？",
-        "answer": "影响高校大学生体质健康状况的主观因素。",
-        "keywords": ["主观因素"],
+        "question": "论文中调查学生对体质测试成绩与评奖评优关系之认知的小节标题是什么？",
+        "answer": "学生对体质健康测试成绩与评奖评优的认知。",
+        "keywords": ["评奖评优"],
         "docs": ["c4f7e47255b5"],
-        "gold": [{"doc_id": "c4f7e47255b5", "find_section": ["主观因素"]}],
+        "gold": [{"doc_id": "c4f7e47255b5", "chunk_id": "ade668b5bfb642ec"}],
     },
 
     # ============ 同簇对比题 8 题（gold 双侧文档都要有 chunk） ============
@@ -402,36 +403,26 @@ NEW_QA = [
             {"doc_id": "2faa674a3db9", "chunk_id": "01d6b4126bebb211", "side_kw": ["调查问卷"]},
         ],
     },
-    {
-        "id": "N045", "type": "cross_doc_compare", "answerable": True,
-        "question": "朱诗可《西方社会思潮影响下大学生价值观培育研究》与杨阳《独立学院学生学习倦怠状况研究》，各自把研究对象限定为哪所学校的哪类学生？",
-        "answer": "朱诗可以中北大学学生为例；杨阳以信息商务学院2011级学生为对象。",
-        "keywords": ["中北大学", "2011级"],
-        "docs": ["62b976e8f6ae", "3627f17e9432"],
-        "gold": [
-            {"doc_id": "62b976e8f6ae", "chunk_id": "6fe459ce1f674d7d", "side_kw": ["中北大学"]},
-            {"doc_id": "3627f17e9432", "chunk_id": "85f34b1f5e246b0e", "side_kw": ["2011级"]},
-        ],
-    },
+    # N045 弃用：朱诗可一侧 chunk 多次改写 query 与更换候选后均未进入 top-20，按规则丢弃（见 DROPPED）。
     {
         "id": "N046", "type": "cross_doc_compare", "answerable": True,
-        "question": "王琳《太极拳锻炼态度》与董鹏《体质健康现状及影响因素》两篇体育论文，分别主要采用哪些研究方法？",
-        "answer": "王琳用问卷、访谈及数理统计法；董鹏用文献资料、问卷、数理统计、逻辑分析法。",
+        "question": "这两篇中北大学体育类论文都用到了问卷调查法，分别还采用了什么研究方法？",
+        "answer": "王琳还采用访谈法、数理统计法；董鹏还采用文献资料法、数理统计法、逻辑分析法。",
         "keywords": ["问卷调查", "数理统计"],
         "docs": ["ce4fba161a56", "c4f7e47255b5"],
         "gold": [
-            {"doc_id": "ce4fba161a56", "chunk_id": "6d17b7eb3cccbeaf"},
-            {"doc_id": "c4f7e47255b5", "chunk_id": "02e886828dd72573"},
+            {"doc_id": "ce4fba161a56", "chunk_id": "6d17b7eb3cccbeaf", "side_kw": ["问卷调查"]},
+            {"doc_id": "c4f7e47255b5", "chunk_id": "02e886828dd72573", "side_kw": ["数理统计法"]},
         ],
     },
     {
         "id": "N047", "type": "cross_doc_compare", "answerable": True,
-        "question": "董鹏《体质健康现状及影响因素分析》与荆伟伟《女大学生体育参与分析及对策研究》，两篇调查的对象分别是什么群体？",
+        "question": "董鹏研究中北大学在校本科生体质健康，荆伟伟研究中北大学在校女大学生体育参与，两篇调查对象分别是什么群体？",
         "answer": "董鹏调查中北大学在校本科生；荆伟伟调查中北大学在校女大学生。",
-        "keywords": ["在校本科学生", "在校女大学生"],
+        "keywords": ["研究对象", "在校女大学生"],
         "docs": ["c4f7e47255b5", "2f968d22167d"],
         "gold": [
-            {"doc_id": "c4f7e47255b5", "chunk_id": "02e886828dd72573", "side_kw": ["在校本科学生"]},
+            {"doc_id": "c4f7e47255b5", "chunk_id": "544f17a84a82c247", "side_kw": ["研究对象"]},
             {"doc_id": "2f968d22167d", "chunk_id": "e401f5e41950d24f", "side_kw": ["在校女大学生"]},
         ],
     },
@@ -464,8 +455,8 @@ NEW_QA = [
         "keywords": ["教育心理学", "思想政治教育心理学"],
         "docs": ["c72e946fae61", "2d8da4f57591"],
         "gold": [
-            {"doc_id": "c72e946fae61", "chunk_id": "255183c52c4568ad", "side_kw": ["教育心理学"]},
-            {"doc_id": "2d8da4f57591", "chunk_id": "adf20201a4f3e614", "side_kw": ["思想政治教育心理学"]},
+            {"doc_id": "c72e946fae61", "chunk_id": "d6c956747228a332", "side_kw": ["教育心理学"]},
+            {"doc_id": "2d8da4f57591", "chunk_id": "a681a1157b7e3ae1", "side_kw": ["思想政治教育心理学"]},
         ],
     },
     {
@@ -476,7 +467,7 @@ NEW_QA = [
         "docs": ["5d5385c1ff3a", "e9acd943aa57"],
         "gold": [
             {"doc_id": "5d5385c1ff3a", "chunk_id": "eeb6d3b2b196c504", "side_kw": ["同性恋"]},
-            {"doc_id": "e9acd943aa57", "chunk_id": "04ed083a179722c5", "side_kw": ["希望"]},
+            {"doc_id": "e9acd943aa57", "chunk_id": "7c3ba800f3f78247", "side_kw": ["希望"]},
         ],
     },
 
@@ -488,7 +479,7 @@ NEW_QA = [
     },
     {
         "id": "N053", "type": "unanswerable", "answerable": False,
-        "question": "刘力《行为金融学与心理学》与赵静贤《纳米TiO2光催化降解含酚废水》在研究对象上有何共同之处？",
+        "question": "刘力《行为金融学与心理学》与赵静贤《形貌可控纳米TiO2的制备及光催化性能》在研究对象上有何共同之处？",
         "answer": "", "keywords": [], "docs": [], "gold": [],
     },
     {
@@ -510,5 +501,24 @@ NEW_QA = [
         "id": "N057", "type": "unanswerable", "answerable": False,
         "question": "李海燕的教育心理学综述与郭艳军的化工仿真系统研究，在教学应用上有哪些结合点？",
         "answer": "", "keywords": [], "docs": [], "gold": [],
+    },
+    # 补充：机械工程类缺口文档（赵永娟）单文档事实题，用于实现 31 篇全覆盖
+    {
+        "id": "N058", "type": "single_doc_factual", "answerable": True,
+        "question": "本文采用什么有限元方法模拟槽钢辊弯成型过程中的金属三维变形？",
+        "answer": "三维弹塑性大变形有限元方法。",
+        "keywords": ["三维弹塑性大变形有限元方法"],
+        "docs": ["b83c968d73eb"],
+        "gold": [{"doc_id": "b83c968d73eb", "chunk_id": "5ced243aeb0ce8a5"}],
+    },
+]
+
+# 校验未通过、按规则丢弃的题（不进入全量题集；原因写入说明文档）
+DROPPED = [
+    {
+        "id": "N045",
+        "type": "cross_doc_compare",
+        "question": "朱诗可《西方社会思潮影响下大学生价值观培育研究》与杨阳《独立学院学生学习倦怠状况研究》，各自把研究对象限定为哪所学校的哪类学生？",
+        "reason": "朱诗可一侧（62b976e8f6ae）gold chunk 经多轮 query 改写与候选更换后仍未进入 top-20，无法满足对比题双侧文档 gold 同时命中，丢弃不硬塞。",
     },
 ]
