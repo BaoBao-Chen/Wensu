@@ -1,5 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import { Clock, Columns2, Download, Folder, Plus } from 'lucide-react'
+import { useConversations, useStats } from '@/api/queries'
 import { useUiStore } from '@/store/uiStore'
 
 interface ChatItem {
@@ -87,6 +88,11 @@ function ChatGroup({
 export function Sidebar() {
   const navigate = useNavigate()
   const setExportOpen = useUiStore((s) => s.setExportOpen)
+  // 侧栏计数取真实接口，语料扩到 31 篇后不再写死；未就绪时不显示角标，避免先闪一个错数字
+  const { data: stats } = useStats()
+  const { data: conversations } = useConversations()
+  const docCount = stats?.documents
+  const historyCount = conversations?.length
 
   const navItem = ({
     to,
@@ -124,9 +130,9 @@ export function Sidebar() {
         </button>
 
         <nav className="side-nav">
-          {navItem({ to: '/library', icon: <Folder size={18} />, label: '文档库', count: 12 })}
+          {navItem({ to: '/library', icon: <Folder size={18} />, label: '文档库', count: docCount })}
           {navItem({ to: '/compare', icon: <Columns2 size={18} />, label: '跨文档对比' })}
-          {navItem({ to: '/history', icon: <Clock size={18} />, label: '问答历史', count: 24 })}
+          {navItem({ to: '/history', icon: <Clock size={18} />, label: '问答历史', count: historyCount })}
         </nav>
 
         <ChatGroup label="最近问答" count={1} badge="置顶 1" items={PINNED} />

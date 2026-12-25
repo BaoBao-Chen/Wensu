@@ -222,6 +222,45 @@ export interface CompareDetailResult {
   differences: string[]
 }
 
+/** POST /api/compare/feasibility — 可比性三信号分量（契约 §5.3） */
+export interface FeasibilityComponents {
+  /** 主题质心余弦（[0,1]）；信号不可用时为 null */
+  topic_cosine: number | null
+  /** 学科匹配分（[0,1]）；学科打标失败为 null */
+  discipline_match: number | null
+  /** 术语 2-gram Jaccard 重合度（[0,1]） */
+  term_overlap: number | null
+  /** 两侧学科标签（后端扩展字段，缺失时为 undefined） */
+  discipline?: {
+    left: { l1: string; l2: string; keywords: string[] } | null
+    right: { l1: string; l2: string; keywords: string[] } | null
+  }
+  /** 实际生效权重（信号缺失时重归一化，后端扩展字段） */
+  effective_weights?: Record<string, number>
+}
+
+/** POST /api/compare/feasibility 响应：三层信号合成打分 + 阈值判定 */
+export interface FeasibilityResult {
+  /** 是否通过预检；false 时前端不发起 /detail */
+  feasible: boolean
+  /** 合成分（[0,1]，缺信号时按可用信号重归一化） */
+  score: number
+  /** 标定阈值（当前 0.55） */
+  threshold: number
+  /** 后端给的中文结论原文 */
+  reason: string
+  components: FeasibilityComponents
+  signals_version?: string
+  /** 部分信号缺失（如学科打标失败）时为 true，按可用信号归一化，不当作错误 */
+  degraded: boolean
+}
+
+/** POST /api/compare/feasibility 请求体 */
+export interface FeasibilityRequest {
+  left_doc_id: string
+  right_doc_id: string
+}
+
 /** POST /api/export — 导出引用项 */
 export interface ExportCitationPayload {
   doc_id?: string

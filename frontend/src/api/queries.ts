@@ -6,6 +6,8 @@ import {
   MOCK_CHAPTERS,
   MOCK_CONVERSATIONS,
   MOCK_DOCUMENTS,
+  MOCK_FEASIBILITY_NEGATIVE,
+  MOCK_FEASIBILITY_POSITIVE,
   MOCK_RECENT,
   MOCK_STATS,
 } from './mock/data'
@@ -17,6 +19,7 @@ import type {
   ConversationSummary,
   DocumentSummary,
   ExportPayload,
+  FeasibilityResult,
   HealthInfo,
   PageEnvelope,
   StatsOverview,
@@ -176,6 +179,41 @@ export function useCompareDetail() {
       return request<CompareDetailResult>('/compare/detail', {
         method: 'POST',
         body: { doc_ids: docIds, question },
+      })
+    },
+  })
+}
+
+/** 可比性预检入参：nonce 保证每次点击重新发起，避免命中旧缓存 */
+export interface FeasibilityInput {
+  leftDocId: string
+  rightDocId: string
+  nonce: number
+}
+
+/** mock 模式下的负样本配对（顺序无关）；其余配对走正样本 */
+const MOCK_NEGATIVE_PAIR = ['doc_01', 'doc_03'].sort().join('|')
+
+/**
+ * 可比性预检（POST /api/compare/feasibility，契约 §5.3）。
+ * 只有 feasible=true 才继续调详情；feasible=false 由前端展示拒绝态。
+ */
+export function useCompareFeasibility(
+  input: FeasibilityInput | null,
+  options?: { enabled?: boolean },
+) {
+  return useQuery<FeasibilityResult>({
+    queryKey: ['compare', 'feasibility', input?.leftDocId, input?.rightDocId, input?.nonce],
+    enabled: input != null && (options?.enabled ?? true),
+    queryFn: async () => {
+      if (API_MODE === 'mock') {
+        await delay(120)
+        const pair = [input!.leftDocId, input!.rightDocId].sort().join('|')
+        return pair === MOCK_NEGATIVE_PAIR ? MOCK_FEASIBILITY_NEGATIVE : MOCK_FEASIBILITY_POSITIVE
+      }
+      return request<FeasibilityResult>('/compare/feasibility', {
+        method: 'POST',
+        body: { left_doc_id: input!.leftDocId, right_doc_id: input!.rightDocId },
       })
     },
   })

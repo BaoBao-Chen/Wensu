@@ -3,6 +3,7 @@ import type {
   Citation,
   ConversationSummary,
   DocumentSummary,
+  FeasibilityResult,
   RetrievalStep,
   StatsOverview,
 } from '../types'
@@ -290,6 +291,36 @@ export const MOCK_STEPS_STAGE2: RetrievalStep[] = [
 
 /** 最终合并态（与第二段回填帧一致；保留导出兼容） */
 export const MOCK_STEPS: RetrievalStep[] = MOCK_STEPS_STAGE2
+
+/** 可比性预检 · 负样本（心理学 × 机械工程，未过阈值） */
+export const MOCK_FEASIBILITY_NEGATIVE: FeasibilityResult = {
+  feasible: false,
+  score: 0.3171,
+  threshold: 0.55,
+  degraded: false,
+  reason: '两篇分别属于心理学与机械工程，主题重合度 0.63，不具备可比性。',
+  components: {
+    topic_cosine: 0.63,
+    discipline_match: 0,
+    term_overlap: 0.11,
+  },
+  signals_version: 'v1',
+}
+
+/** 可比性预检 · 正样本（同属思想政治教育，通过阈值） */
+export const MOCK_FEASIBILITY_POSITIVE: FeasibilityResult = {
+  feasible: true,
+  score: 0.7988,
+  threshold: 0.55,
+  degraded: false,
+  reason: '两篇同属思想政治教育，主题重合度 0.93、术语重合 0.17，可以对比。',
+  components: {
+    topic_cosine: 0.93,
+    discipline_match: 1,
+    term_overlap: 0.17,
+  },
+  signals_version: 'v1',
+}
 
 /** 问答历史列表（05 屏骨架数据） */
 export const MOCK_CONVERSATIONS: ConversationSummary[] = [
