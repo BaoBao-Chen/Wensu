@@ -1,0 +1,60 @@
+{
+  "collection": "thesis_v2_bge_m3",
+  "generated_at": "2026-12-25T14:53:39+08:00",
+  "total_questions": 104,
+  "type_distribution": {
+    "单文档事实题": 48,
+    "章节定位题": 20,
+    "跨文档对比题": 14,
+    "无答案拒答题": 22
+  },
+  "type_distribution_raw": {
+    "single_doc_factual": 48,
+    "chapter_locate": 20,
+    "cross_doc_compare": 14,
+    "unanswerable": 22
+  },
+  "docs": [
+    {
+      "doc_id": "08d48239183b",
+      "filename": "化工仿真系统的研究与开发_郭艳军.pdf",
+      "evidence_count": 15
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "evidence_count": 14
+    },
+    {
+      "doc_id": "0af8c49f81a9",
+      "filename": "外语学习倦怠与人格特征的相关性研究_彭晓红.pdf",
+      "evidence_count": 8
+    },
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "evidence_count": 13
+    },
+    {
+      "doc_id": "ac8fc396c78f",
+      "filename": "论微信对大学生思想政治教育的影响研究_李海清.pdf",
+      "evidence_count": 13
+    },
+    {
+      "doc_id": "c234706fdcf5",
+      "filename": "传染病模型的稳定性分析_王俊芳.pdf",
+      "evidence_count": 13
+    },
+    {
+      "doc_id": "d314cd89cd50",
+      "filename": "英语专业本科毕业论文文献综述体裁分析_张雅珺.pdf",
+      "evidence_count": 6
+    },
+    {
+      "doc_id": "e26911aa31a2",
+      "filename": "基于DSP_GPS_GSM_GIS的移动目标定位与监控系统设计研究_张樨.pdf",
+      "evidence_count": 14
+    }
+  ],
+  "note": "题目由人工依据真实 chunk 正文反推生成；gold 证据的 chunk_id/page/section 均取自 collection 元数据，可回查原文。"
+}

@@ -1,0 +1,256 @@
+{
+  "generated_at": "2026-12-25T19:58:19+08:00",
+  "seed": 20261225,
+  "sample": {
+    "total": 40,
+    "answerable": 32,
+    "unanswerable": 8
+  },
+  "env": {
+    "collection": "thesis_v2_bge_m3",
+    "llm_model": "deepseek-flash",
+    "judge_mode": "same_model_two_temp",
+    "judge_models": [
+      {
+        "name": "评委A",
+        "model": "deepseek-flash",
+        "temperature": 0.0
+      },
+      {
+        "name": "评委B",
+        "model": "deepseek-flash",
+        "temperature": 0.7
+      }
+    ],
+    "rerank_note": "评审与生成复用线上 RAG 配置（gate=0.35, top_k=20, rerank_top_k=6）。"
+  },
+  "budget": {
+    "max_questions": 40,
+    "max_judge_output_tokens": 1200,
+    "max_cost_cny": 8.0,
+    "price_assumption": {
+      "input_per_m_cny": 2.0,
+      "output_per_m_cny": 8.0,
+      "note": "DeepSeek flash 高峰价（保守口径）；生成侧 token 为字符长度估算。"
+    },
+    "judge_usage": {
+      "calls": 80,
+      "prompt_tokens": 65468,
+      "completion_tokens": 10850,
+      "cost_cny": 0.2177
+    },
+    "generation_estimate": {
+      "prompt_tokens_est": 20918.0,
+      "completion_tokens_est": 10250.0,
+      "cost_cny_est": 0.1238,
+      "note": "RAG 生成链未回流 usage，按字符长度保守估算。"
+    },
+    "total_cost_cny_est": 0.3416,
+    "stopped_reason": "正常跑完，未触顶"
+  },
+  "metrics": {
+    "n": 40,
+    "consensus_correct_rate": 0.825,
+    "avg_score_rate": 0.875,
+    "judge_a_correct_rate": 0.825,
+    "judge_b_correct_rate": 0.825,
+    "answerable": {
+      "n": 32,
+      "consensus_correct_rate": 0.8125,
+      "avg_score_rate": 0.875
+    },
+    "unanswerable": {
+      "n": 8,
+      "consensus_correct_rate": 0.875,
+      "avg_score_rate": 0.875
+    },
+    "agreement": {
+      "agree_n": 38,
+      "agree_rate": 0.95,
+      "cohen_kappa": 0.8361,
+      "confusion": {
+        "correct": {
+          "correct": 33,
+          "partially_correct": 0,
+          "incorrect": 0
+        },
+        "partially_correct": {
+          "correct": 0,
+          "partially_correct": 3,
+          "incorrect": 2
+        },
+        "incorrect": {
+          "correct": 0,
+          "partially_correct": 0,
+          "incorrect": 2
+        }
+      }
+    },
+    "keyword_proxy_subset": {
+      "note": "同一题集子集上重算；全量基线 0.8171 为 82 道可答题口径。",
+      "answerable_n": 32,
+      "fresh_keyword_correct_rate": 0.8125,
+      "archived_keyword_correct_rate": 0.8125,
+      "archived_n": 32
+    },
+    "cross_tab_consensus_vs_keyword": {
+      "semantic_consensus_correct_kw_hit": 25,
+      "semantic_consensus_correct_kw_miss": 1,
+      "semantic_not_consensus_kw_hit": 1,
+      "semantic_not_consensus_kw_miss": 5
+    }
+  },
+  "disagreements": [
+    {
+      "id": "Q073",
+      "type": "跨文档对比题",
+      "answerable": true,
+      "question": "两篇英语专业相关论文分别采用什么研究材料或语料？",
+      "answer": "两篇论文的研究材料／语料分别如下：  **论文一（文档 0af8c49f81a9，外语学习倦怠与人格特征相关性研究）** - 采用两份量表：FLLBI（Foreign Language Learning Burnout Inventory）由 Yangtao 为英语专业学生设计，用于测查外语学习倦怠现状 [来源 1] - NEO-FFI（NEO Five Factor Inventory），用于测量学生的人格因素 [来源 1] - 该研究通过问卷获取相关因素 [来源 2]  **论文二（文档 d314cd89cd50，中国英语专业本科生毕业论文文献综述研究）** - 通过中国英语专业本科生毕业论文全文数据库选取真实语料（authentic materials）[来源 3] - 语料为近年（2010 至 2012 年）完成、由同一所高校——中北大学（North University of China）的中国大学生提交的毕业论文 [来源 3]  补充说明：资料未给出论文二语料的具体篇数或规模，也未说明论文一问卷的抽样人数，这些信息根据现有资料无法回答。",
+      "judge_a": {
+        "judge": "评委A",
+        "model": "deepseek-flash",
+        "temperature": 0.0,
+        "mode": "same_model_two_temp",
+        "verdict": "partially_correct",
+        "reason": "答对了研究材料类型，但缺少57名大一、43名大三及185篇论文综述等关键数值",
+        "parsed": true,
+        "usage": {
+          "prompt_tokens": 926,
+          "completion_tokens": 118
+        }
+      },
+      "judge_b": {
+        "judge": "评委B",
+        "model": "deepseek-flash",
+        "temperature": 0.7,
+        "mode": "same_model_two_temp",
+        "verdict": "incorrect",
+        "reason": "未答出57名大一、185篇等关键数值，且称资料未给出篇数，与参考答案相悖",
+        "parsed": true,
+        "usage": {
+          "prompt_tokens": 926,
+          "completion_tokens": 222
+        }
+      },
+      "arbitration_suggestion": "建议人工复核参考答案关键点与检索证据，取覆盖更全、无冲突的一方；若一方判 partially_correct 另一方判 incorrect，重点核对是否存在硬性错述。"
+    },
+    {
+      "id": "Q079",
+      "type": "跨文档对比题",
+      "answerable": true,
+      "question": "两篇论文分别调查了大学生或学习者哪两方面的特征？",
+      "answer": "根据参考资料，两篇论文调查的方面分别如下：  **论文一（文档 0af8c49f81a9）**——研究对象是英语专业学生： - 英语专业学生的**外语学习倦怠（foreign language learning burnout）的显著特征** [来源 1] - 英语专业学生的**人格特质（personality traits）的表现** [来源 1] - 此外，论文一还进一步考察人格特质与外语学习倦怠是否存在相关，以及存在何种相关 [来源 1]  **论文二（文档 ac8fc396c78f）**——以 Facebook 相关研究为主题： - **使用 Facebook 对学生行为的影响**（学生参与度，student engagement）[来源 3] - **Facebook 给大学生带来的孤独感和差异化**等方面的问题 [来源 3]  补充说明：资料中未显示这两篇论文还调查了其他方面，因此以上是现有资料能够支持的全部内容。",
+      "judge_a": {
+        "judge": "评委A",
+        "model": "deepseek-flash",
+        "temperature": 0.0,
+        "mode": "same_model_two_temp",
+        "verdict": "partially_correct",
+        "reason": "覆盖人格特质与倦怠，但未提微信，且将另一篇误答为Facebook研究",
+        "parsed": true,
+        "usage": {
+          "prompt_tokens": 856,
+          "completion_tokens": 668
+        }
+      },
+      "judge_b": {
+        "judge": "评委B",
+        "model": "deepseek-flash",
+        "temperature": 0.7,
+        "mode": "same_model_two_temp",
+        "verdict": "incorrect",
+        "reason": "未提微信使用行为与态度，将H篇误作Facebook，缺关键事实且与参考答案冲突",
+        "parsed": true,
+        "usage": {
+          "prompt_tokens": 856,
+          "completion_tokens": 251
+        }
+      },
+      "arbitration_suggestion": "建议人工复核参考答案关键点与检索证据，取覆盖更全、无冲突的一方；若一方判 partially_correct 另一方判 incorrect，重点核对是否存在硬性错述。"
+    }
+  ],
+  "elapsed_s": 190.0,
+  "baseline_keyword_fullset": {
+    "answerable_n": 82,
+    "keyword_correct_rate": 0.8171,
+    "note": "上一轮 104 题全量评测中 82 道可答题的关键词代理准确率。"
+  },
+  "extra": {
+    "ci": {
+      "overall_consensus": {
+        "k": 33,
+        "n": 40,
+        "rate": 0.825,
+        "wilson95": [
+          0.6805,
+          0.9125
+        ]
+      },
+      "answerable_consensus": {
+        "k": 26,
+        "n": 32,
+        "rate": 0.8125,
+        "wilson95": [
+          0.6469,
+          0.9111
+        ]
+      },
+      "answerable_keyword": {
+        "k": 26,
+        "n": 32,
+        "rate": 0.8125,
+        "wilson95": [
+          0.6469,
+          0.9111
+        ]
+      }
+    },
+    "mismatches": [
+      {
+        "id": "Q013",
+        "type": "单文档事实题",
+        "question": "被调查的一、二年级学生中希望开设沙滩排球选项课的比例是多少？",
+        "semantic_consensus_correct": false,
+        "keyword_correct": true,
+        "judge_a": "incorrect",
+        "judge_b": "incorrect"
+      },
+      {
+        "id": "Q040",
+        "type": "单文档事实题",
+        "question": "GPS 在本系统中的作用是什么？",
+        "semantic_consensus_correct": true,
+        "keyword_correct": false,
+        "judge_a": "correct",
+        "judge_b": "correct"
+      }
+    ],
+    "by_type": {
+      "章节定位题": {
+        "consensus": 6,
+        "n": 6,
+        "rate": 1.0
+      },
+      "跨文档对比题": {
+        "consensus": 1,
+        "n": 6,
+        "rate": 0.1667
+      },
+      "单文档事实题": {
+        "consensus": 19,
+        "n": 20,
+        "rate": 0.95
+      }
+    },
+    "unparsed_judgments": [
+      {
+        "id": "Q013",
+        "judge": "judge_b",
+        "verdict": "incorrect",
+        "completion_tokens": 1200
+      }
+    ],
+    "max_judge_completion_tokens": 1200
+  }
+}
