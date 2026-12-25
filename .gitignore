@@ -1,0 +1,61 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+pytest-cache-files-*/
+
+# ---- 密钥与本地配置 ----
+.env
+.env.local
+*.key
+
+# ---- 运行期数据（向量库 / 上传件 / SQLite / 日志）----
+# 逐目录忽略内容、保留 .gitkeep：不能只写 backend/data/* 再取反，父目录被排除后取反无效
+backend/data/uploads/*
+!backend/data/uploads/.gitkeep
+backend/data/chroma_db/*
+!backend/data/chroma_db/.gitkeep
+backend/data/app/*
+!backend/data/app/.gitkeep
+backend/data/logs/*
+!backend/data/logs/.gitkeep
+backend/logs/
+*.log
+
+# ---- 本地语料（真实学位论文 PDF，版权属原作者，仅本地评测，不分发）----
+# 只忽略 PDF 本体，保留 文档清单.md / 文档清单.json 作为来源与选型记录
+backend/data/corpus/theses/*.pdf
+backend/data/corpus/theses/*.docx
+
+# ---- 离线 OCR 产物（扫描件派生 markdown / 原始 jsonl，版权同原论文，仅本地评测）----
+backend/data/ocr/
+
+# ---- 评测运行产物（逐题明细 / 扫描件 dump / 双评原始输出，含大段原文，不入库）----
+backend/eval/results/
+backend/eval/datasets/*smoke*.jsonl
+backend/eval/datasets/*dual_eval*.jsonl
+backend/eval/datasets/*smoke*_summary.json
+
+# ---- 解析实验的页面位图（论文页面截图，版权同原文，仅供本地目检）----
+backend/scripts/parse_lab/_out/
+
+# ---- 前端 ----
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+*.tsbuildinfo
+
+# ---- 临时产物 ----
+.run/
+tmp/
+.DS_Store
+Thumbs.db

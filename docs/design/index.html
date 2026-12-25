@@ -1,0 +1,1806 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文溯 WenSu · 毕设文献智能问答</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
+<style>
+/* ============================================================
+   文溯 WenSu — 设计令牌
+   主色取自「青绿 #215A59 / 凌霄 #ED723F」
+   ============================================================ */
+:root{
+  --jade:#215A59;
+  --jade-d:#173F3E;
+  --jade-dd:#102C2B;
+  --jade-l:#2E7370;
+  --jade-soft:#4E9490;
+  --jade-05:#EFF4F2;
+  --jade-10:#E1EBE8;
+  --orange:#ED723F;
+  --orange-d:#D25C2B;
+  --orange-05:#FDF4EE;
+  --orange-10:#FBE4D7;
+  --gold:#B99A63;
+  --paper:#FAF8F2;
+  --paper-2:#F4F1E8;
+  --paper-3:#EFEBE0;
+  --white:#FFFFFF;
+  --ink:#18211F;
+  --ink-2:#4B5956;
+  --ink-3:#7E8D89;
+  --ink-4:#A3AFAC;
+  --line:#E5E1D6;
+  --line-2:#D8D3C6;
+  --line-soft:#EFECE3;
+  --red:#B7503A;
+  --serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",serif;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+  --mono:"JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --sh-1:0 1px 2px rgba(24,33,31,.04),0 6px 16px -10px rgba(24,33,31,.16);
+  --sh-2:0 2px 6px rgba(24,33,31,.05),0 18px 40px -26px rgba(23,63,62,.45);
+  --sh-3:0 24px 60px -30px rgba(23,63,62,.55);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;font-family:var(--sans);font-size:14px;line-height:1.6;
+  color:var(--ink);background:var(--paper);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(1100px 560px at 8% -12%,rgba(33,90,89,.07),transparent 62%),
+    radial-gradient(900px 480px at 102% -4%,rgba(237,114,63,.06),transparent 58%);
+}
+::selection{background:rgba(237,114,63,.22)}
+button{font-family:inherit;cursor:pointer;border:0;background:none;color:inherit}
+input,textarea{font-family:inherit;color:inherit}
+a{color:inherit;text-decoration:none}
+svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+svg.i.sm{width:15px;height:15px}
+svg.i.lg{width:22px;height:22px}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#D9D4C6;border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:#C6C0AF;background-clip:padding-box;border:2px solid transparent}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ================= 布局骨架 ================= */
+.app{position:relative;z-index:1;display:flex;height:100vh;overflow:hidden}
+
+/* ================= 侧边栏 ================= */
+.sidebar{
+  width:266px;flex:0 0 266px;display:flex;flex-direction:column;
+  background:linear-gradient(180deg,#F8F5EE 0%,#F2EEE3 100%);
+  border-right:1px solid var(--line);position:relative;
+}
+.sidebar::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(400px 200px at 0% 100%,rgba(33,90,89,.06),transparent 70%);
+}
+.brand{display:flex;align-items:center;gap:11px;padding:20px 18px 16px;position:relative;z-index:1}
+.brand-mark{
+  width:38px;height:38px;border-radius:11px;flex:0 0 38px;
+  background:linear-gradient(150deg,#2A6E6C,#173F3E 70%);
+  display:grid;place-items:center;
+  box-shadow:0 8px 18px -10px rgba(23,63,62,.9),inset 0 1px 0 rgba(255,255,255,.18);
+}
+.brand-mark svg{width:24px;height:24px}
+.brand-txt{min-width:0}
+.brand-name{font-family:var(--serif);font-size:19px;font-weight:700;letter-spacing:.16em;color:var(--jade-d);line-height:1.2}
+.brand-sub{font-size:9.5px;letter-spacing:.22em;color:var(--ink-4);margin-top:3px;text-transform:uppercase}
+.side-scroll{flex:1;overflow-y:auto;padding:0 12px 12px;position:relative;z-index:1}
+
+.btn-new{
+  width:100%;height:42px;border-radius:11px;display:flex;align-items:center;gap:9px;
+  padding:0 13px;font-size:13.5px;font-weight:500;color:#fff;
+  background:linear-gradient(180deg,#286A68,#1F5453);
+  box-shadow:0 10px 22px -14px rgba(23,63,62,.95),inset 0 1px 0 rgba(255,255,255,.14);
+  transition:.18s;margin-bottom:16px;
+}
+.btn-new:hover{background:linear-gradient(180deg,#2E7A77,#215A59);transform:translateY(-1px)}
+.btn-new svg{opacity:.9}
+.btn-new kbd{
+  margin-left:auto;font-family:var(--sans);font-size:10px;letter-spacing:.06em;
+  padding:2px 6px;border-radius:5px;background:rgba(255,255,255,.16);color:rgba(255,255,255,.8);
+}
+.side-label{
+  font-size:10px;letter-spacing:.18em;color:var(--ink-4);text-transform:uppercase;
+  padding:14px 10px 7px;display:flex;align-items:center;justify-content:space-between;
+}
+.side-label b{font-weight:500;letter-spacing:.06em;font-size:10.5px;color:var(--ink-3)}
+.side-nav{display:grid;gap:2px;margin-bottom:2px}
+.side-nav a{
+  display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:9px;
+  font-size:13.4px;color:var(--ink-2);transition:.16s;position:relative;
+}
+.side-nav a:hover{background:rgba(33,90,89,.06);color:var(--jade-d)}
+.side-nav a.on{background:#fff;color:var(--jade);font-weight:500;box-shadow:var(--sh-1)}
+.side-nav a.on::before{
+  content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--orange);
+}
+.side-nav a .cnt{margin-left:auto;font-size:10.5px;color:var(--ink-4);font-variant-numeric:tabular-nums}
+.side-nav a.on .cnt{color:var(--jade-soft)}
+
+.chat-item{
+  display:flex;align-items:center;gap:9px;height:35px;padding:0 10px;border-radius:9px;
+  font-size:13.2px;color:var(--ink-2);transition:.14s;position:relative;
+}
+.chat-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-item:hover{background:rgba(33,90,89,.06)}
+.chat-item.on{background:#fff;color:var(--jade-d);font-weight:500;box-shadow:var(--sh-1)}
+.chat-item.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--jade)}
+.chat-item .dot{width:5px;height:5px;border-radius:50%;background:var(--line-2);flex:0 0 5px}
+.chat-item.on .dot{background:var(--orange)}
+.side-foot{
+  border-top:1px solid var(--line);padding:10px 12px;display:flex;align-items:center;gap:9px;
+  position:relative;z-index:1;background:rgba(250,248,242,.5);
+}
+.avatar{
+  width:30px;height:30px;border-radius:9px;flex:0 0 30px;display:grid;place-items:center;
+  background:var(--jade-10);color:var(--jade);font-family:var(--serif);font-size:13px;font-weight:600;
+  border:1px solid rgba(33,90,89,.14);
+}
+.user-meta{min-width:0;flex:1}
+.user-name{font-size:12.6px;font-weight:500}
+.user-plan{font-size:10.5px;color:var(--ink-4)}
+.icon-btn{
+  width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--ink-3);transition:.15s;
+}
+.icon-btn:hover{background:rgba(33,90,89,.08);color:var(--jade)}
+
+/* ================= 主区 ================= */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.topbar{
+  flex:0 0 60px;height:60px;display:flex;align-items:center;gap:14px;padding:0 22px;
+  border-bottom:1px solid var(--line);
+  background:rgba(250,248,242,.82);backdrop-filter:blur(12px);z-index:5;
+}
+.tb-title{font-family:var(--serif);font-size:15.5px;font-weight:600;letter-spacing:.04em;color:var(--ink);white-space:nowrap}
+.tb-meta{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--ink-3)}
+.tb-meta em{font-style:normal;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.tb-sep{width:1px;height:14px;background:var(--line-2)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.btn{
+  height:32px;padding:0 12px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;
+  font-size:12.5px;color:var(--ink-2);border:1px solid var(--line-2);background:#fff;transition:.16s;white-space:nowrap;
+}
+.btn:hover{border-color:var(--jade-soft);color:var(--jade);box-shadow:var(--sh-1)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.ghost:hover{background:rgba(33,90,89,.07);box-shadow:none}
+.btn.primary{
+  background:linear-gradient(180deg,#286A68,#1F5453);color:#fff;border-color:transparent;
+  box-shadow:0 10px 22px -16px rgba(23,63,62,.95);
+}
+.btn.primary:hover{background:linear-gradient(180deg,#2E7A77,#215A59);color:#fff;transform:translateY(-1px)}
+.btn.sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+
+.view{display:none;flex:1;min-height:0;overflow-y:auto;padding:26px 30px 40px;animation:fade .26s ease}
+.view.active{display:block}
+.view.chat.active{display:flex;flex-direction:column;padding:0;overflow:hidden}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ================= 通用元素 ================= */
+.pill{
+  display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:6px;
+  font-size:11px;letter-spacing:.02em;white-space:nowrap;
+}
+.pill.jade{background:var(--jade-05);color:var(--jade);border:1px solid rgba(33,90,89,.14)}
+.pill.orange{background:var(--orange-05);color:var(--orange-d);border:1px solid rgba(237,114,63,.22)}
+.pill.gray{background:#F1EEE6;color:var(--ink-3);border:1px solid var(--line)}
+.pill.red{background:#FBEEEA;color:var(--red);border:1px solid rgba(183,80,58,.18)}
+.pill .live{width:5px;height:5px;border-radius:50%;background:var(--orange);animation:pulse 1.4s infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
+
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:20px}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:8px;font-size:10.5px;letter-spacing:.22em;
+  color:var(--jade);text-transform:uppercase;font-weight:500;
+}
+.eyebrow::before{content:"";width:16px;height:1px;background:var(--orange)}
+.page-title{font-family:var(--serif);font-size:27px;font-weight:600;letter-spacing:.04em;margin:8px 0 0}
+.page-sub{font-size:12.8px;color:var(--ink-3);margin-top:7px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px}
+.divider{height:1px;background:var(--line-soft);margin:16px 0}
+
+/* ================= 欢迎页 ================= */
+.welcome{max-width:1000px;margin:0 auto;padding-top:4vh}
+.hero{padding:6px 0 26px;border-bottom:1px solid var(--line);margin-bottom:26px;position:relative}
+.hero h1{
+  font-family:var(--serif);font-size:42px;line-height:1.36;font-weight:600;
+  letter-spacing:.02em;margin:16px 0 12px;color:var(--jade-dd);
+}
+.hero h1 .accent{color:var(--orange);position:relative;padding:0 2px}
+.hero h1 .accent::after{
+  content:"";position:absolute;left:0;right:0;bottom:-3px;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,var(--orange),rgba(237,114,63,.12));
+}
+.hero p{font-size:14px;color:var(--ink-2);max-width:640px;margin:0;line-height:1.8}
+.hero-stats{display:flex;gap:34px;margin-top:22px}
+.hs{}
+.hs b{font-family:var(--serif);font-size:23px;font-weight:600;color:var(--jade);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.hs span{display:block;font-size:10.5px;color:var(--ink-4);letter-spacing:.12em;margin-top:2px}
+
+.composer{
+  background:#fff;border:1px solid var(--line-2);border-radius:18px;padding:13px 14px 10px;
+  box-shadow:var(--sh-2);transition:.2s;position:relative;
+}
+.composer:focus-within{border-color:rgba(33,90,89,.42);box-shadow:0 0 0 4px rgba(33,90,89,.07),var(--sh-2)}
+.composer textarea{
+  width:100%;border:0;outline:0;resize:none;background:transparent;
+  font-size:14.5px;line-height:1.7;min-height:26px;padding:4px 4px 8px;color:var(--ink);
+}
+.composer textarea::placeholder{color:var(--ink-4)}
+.cmp-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cmp-tool{
+  height:30px;padding:0 9px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;
+  font-size:12px;color:var(--ink-2);transition:.15s;
+}
+.cmp-tool:hover{background:var(--jade-05);color:var(--jade)}
+.cmp-tool.on{background:var(--jade-05);color:var(--jade);box-shadow:inset 0 0 0 1px rgba(33,90,89,.18)}
+.cmp-tool.on .sw{background:var(--jade)}
+.sw{width:13px;height:13px;border-radius:4px;background:#DDD8CB;display:grid;place-items:center;transition:.15s}
+.sw svg{width:9px;height:9px;color:#fff;stroke-width:3}
+.send{
+  margin-left:auto;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+  background:linear-gradient(160deg,#2A6E6C,#215A59);color:#fff;
+  box-shadow:0 10px 20px -12px rgba(23,63,62,.9);transition:.16s;
+}
+.send:hover{background:linear-gradient(160deg,#ED723F,#D25C2B);box-shadow:0 10px 22px -12px rgba(210,92,43,.85)}
+.cmp-hint{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-4);margin-top:9px;padding-left:3px}
+.kbd{
+  font-family:var(--mono);font-size:10px;padding:1px 5px;border-radius:4px;
+  background:#F2EFE6;border:1px solid var(--line);color:var(--ink-3);
+}
+
+.quick-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-top:22px}
+.quick{
+  background:#fff;border:1px solid var(--line);border-radius:13px;padding:15px 14px 14px;
+  text-align:left;transition:.2s;position:relative;overflow:hidden;
+}
+.quick:hover{transform:translateY(-2px);border-color:rgba(33,90,89,.3);box-shadow:var(--sh-2)}
+.quick:hover .q-arrow{color:var(--orange);transform:translateX(2px)}
+.q-ico{
+  width:32px;height:32px;border-radius:9px;display:grid;place-items:center;margin-bottom:11px;
+  background:var(--jade-05);color:var(--jade);
+}
+.quick:nth-child(2) .q-ico{background:var(--orange-05);color:var(--orange-d)}
+.quick:nth-child(3) .q-ico{background:#F3F0E5;color:var(--gold)}
+.q-title{font-size:13.2px;font-weight:500;color:var(--ink);display:flex;align-items:center;gap:6px}
+.q-desc{font-size:11.5px;color:var(--ink-3);line-height:1.65;margin-top:5px}
+.q-arrow{position:absolute;right:12px;top:15px;color:var(--ink-4);transition:.2s}
+.recent{margin-top:26px}
+.recent-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.recent-head h4{font-size:11px;letter-spacing:.16em;color:var(--ink-4);font-weight:500;margin:0;text-transform:uppercase}
+.recent-head .line{flex:1;height:1px;background:var(--line)}
+.recent-list{display:grid;gap:6px}
+.recent-item{
+  display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:10px;
+  border:1px solid transparent;transition:.15s;cursor:pointer;
+}
+.recent-item:hover{background:#fff;border-color:var(--line);box-shadow:var(--sh-1)}
+.fi{
+  width:26px;height:30px;border-radius:5px;display:grid;place-items:center;flex:0 0 26px;
+  font-family:var(--mono);font-size:7.5px;font-weight:700;letter-spacing:.02em;
+  background:var(--orange-05);color:var(--orange-d);border:1px solid rgba(237,114,63,.2);
+}
+.fi.doc{background:var(--jade-05);color:var(--jade);border-color:rgba(33,90,89,.18)}
+.recent-item .t{font-size:12.8px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-item .m{margin-left:auto;font-size:11px;color:var(--ink-4);white-space:nowrap}
+/* ================= 对话页 ================= */
+.chat-body{flex:1;display:flex;min-height:0}
+.chat-scroll{flex:1;min-width:0;overflow-y:auto;padding:26px 34px 10px;scroll-behavior:smooth}
+.thread{max-width:760px;margin:0 auto;padding-bottom:14px}
+
+.msg-user{display:flex;justify-content:flex-end;margin-bottom:26px}
+.bubble{
+  max-width:86%;background:linear-gradient(180deg,#EEF3F1,#E8EFED);border:1px solid rgba(33,90,89,.1);
+  border-radius:15px 15px 4px 15px;padding:12px 16px;font-size:14.4px;line-height:1.78;color:#1E2B29;
+  box-shadow:0 6px 16px -14px rgba(23,63,62,.6);
+}
+.bubble .bt{margin-top:8px;font-size:11px;color:var(--ink-4);display:flex;gap:8px;align-items:center;justify-content:flex-end}
+
+.msg-ai{margin-bottom:24px}
+.ai-head{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.ai-mark{
+  width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:0 0 26px;
+  background:linear-gradient(150deg,#2A6E6C,#173F3E);box-shadow:0 6px 14px -10px rgba(23,63,62,.9);
+}
+.ai-mark svg{width:16px;height:16px}
+.ai-name{font-family:var(--serif);font-size:13.5px;font-weight:600;letter-spacing:.1em;color:var(--jade-d)}
+.ai-badges{display:flex;gap:6px;margin-left:auto}
+
+.think{border:1px solid var(--line);border-radius:12px;background:#fff;margin-bottom:16px;overflow:hidden;box-shadow:var(--sh-1)}
+.think-head{display:flex;align-items:center;gap:9px;padding:11px 14px;font-size:12.5px;color:var(--ink-2);cursor:pointer;transition:.15s}
+.think-head:hover{background:var(--jade-05)}
+.think-head .caret{margin-left:auto;transition:.2s;color:var(--ink-4)}
+.think.open .caret{transform:rotate(180deg)}
+.think-steps{display:none;padding:2px 16px 14px 16px;border-top:1px dashed var(--line);margin-top:0}
+.think.open .think-steps{display:block}
+.step{display:flex;gap:11px;font-size:12.3px;color:var(--ink-2);padding:6px 0;position:relative}
+.step:not(:last-child)::before{content:"";position:absolute;left:4px;top:19px;bottom:-4px;width:1px;background:var(--line)}
+.step i{
+  width:9px;height:9px;border-radius:50%;background:#fff;border:2px solid var(--jade-soft);
+  margin-top:5px;flex:0 0 9px;z-index:1;
+}
+.step:last-child i{background:var(--orange);border-color:var(--orange)}
+.step b{font-weight:500;color:var(--ink)}
+.step .n{color:var(--ink-4);font-size:11px;margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.answer{font-size:14.6px;line-height:1.9;color:#23302E}
+.answer p{margin:0 0 13px}
+.answer strong{font-weight:600;color:var(--jade-d);background:linear-gradient(180deg,transparent 68%,rgba(237,114,63,.18) 68%);padding:0 1px}
+.answer h3{
+  font-family:var(--serif);font-size:17px;font-weight:600;margin:24px 0 11px;
+  display:flex;align-items:center;gap:9px;color:var(--jade-dd);letter-spacing:.02em;
+}
+.answer h3::before{content:"";width:3px;height:15px;border-radius:2px;background:var(--orange);flex:0 0 3px}
+.answer ol,.answer ul{margin:0 0 14px;padding-left:20px}
+.answer li{margin-bottom:6px}
+.answer li::marker{color:var(--jade-soft);font-variant-numeric:tabular-nums}
+
+.cite{
+  display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:18px;padding:0 5px;
+  margin:0 2px;border-radius:5px;background:var(--orange-05);color:var(--orange-d);
+  font-size:10.5px;font-weight:600;vertical-align:2px;cursor:pointer;
+  border:1px solid rgba(237,114,63,.24);transition:.15s;line-height:1;font-variant-numeric:tabular-nums;
+}
+.cite:hover,.cite.on{background:var(--orange);color:#fff;border-color:var(--orange);box-shadow:0 4px 10px -6px rgba(210,92,43,.9)}
+
+.tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:12.8px;margin:14px 0 18px;border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.tbl th{
+  background:linear-gradient(180deg,#F2F6F4,#ECF2F0);color:var(--jade-d);font-weight:600;
+  text-align:left;padding:9px 13px;font-size:11.8px;letter-spacing:.04em;border-bottom:1px solid var(--line);
+}
+.tbl td{padding:10px 13px;border-bottom:1px solid var(--line-soft);vertical-align:top;color:#2A3735;line-height:1.7}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr:hover td{background:#FCFBF6}
+.tbl .k{font-weight:500;color:var(--ink);white-space:nowrap}
+
+.evidence{margin:6px 0 4px;display:grid;gap:8px}
+.ev-card{
+  display:grid;grid-template-columns:auto 1fr auto;gap:11px;align-items:start;
+  border:1px solid var(--line);background:#fff;border-radius:11px;padding:11px 13px;
+  cursor:pointer;transition:.17s;
+}
+.ev-card:hover{border-color:rgba(237,114,63,.45);box-shadow:0 10px 22px -18px rgba(23,63,62,.8);transform:translateX(2px)}
+.ev-num{
+  width:19px;height:19px;border-radius:5px;display:grid;place-items:center;flex:0 0 19px;
+  background:var(--orange-05);color:var(--orange-d);font-size:10.5px;font-weight:700;
+  border:1px solid rgba(237,114,63,.2);margin-top:1px;
+}
+.ev-txt{font-size:12.5px;color:var(--ink-2);line-height:1.7;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ev-txt b{color:var(--ink);font-weight:500}
+.ev-meta{display:flex;gap:9px;font-size:10.5px;color:var(--ink-4);margin-top:4px;flex-wrap:wrap}
+.ev-open{color:var(--ink-4);margin-top:2px}
+
+.ai-foot{display:flex;align-items:center;gap:6px;margin-top:16px;padding-top:13px;border-top:1px dashed var(--line)}
+.ai-foot .qbadge{
+  display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--jade);
+  background:var(--jade-05);border:1px solid rgba(33,90,89,.14);border-radius:6px;padding:3px 8px;margin-right:auto;
+}
+.act{
+  height:28px;padding:0 9px;border-radius:7px;display:inline-flex;align-items:center;gap:5px;
+  font-size:11.5px;color:var(--ink-3);transition:.15s;
+}
+.act:hover{background:var(--jade-05);color:var(--jade)}
+
+.composer-wrap{flex:0 0 auto;padding:10px 34px 16px;background:linear-gradient(180deg,rgba(250,248,242,0),var(--paper) 26%)}
+.composer-wrap .composer{max-width:760px;margin:0 auto}
+.scope-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px;max-width:760px;margin-left:auto;margin-right:auto}
+.scope{
+  display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:7px;
+  background:#fff;border:1px solid var(--line);font-size:11px;color:var(--ink-2);
+}
+.scope .x{color:var(--ink-4);cursor:pointer;display:grid;place-items:center}
+.scope .x:hover{color:var(--orange-d)}
+.scope.add{border-style:dashed;color:var(--jade);cursor:pointer}
+
+/* 溯源侧栏 */
+.source-panel{
+  width:406px;flex:0 0 406px;border-left:1px solid var(--line);background:#FBF9F3;
+  display:flex;flex-direction:column;min-height:0;transition:.25s;
+}
+.source-panel.hide{display:none}
+.sp-head{padding:13px 16px 11px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.5)}
+.sp-title{font-family:var(--serif);font-size:13.5px;font-weight:600;letter-spacing:.08em;color:var(--jade-d);display:flex;align-items:center;gap:7px}
+.sp-head .icon-btn{margin-left:auto}
+.sp-tabs{display:flex;gap:3px;padding:10px 13px 0}
+.sp-tab{padding:6px 10px;border-radius:7px;font-size:11.8px;color:var(--ink-3);transition:.15s}
+.sp-tab:hover{color:var(--jade)}
+.sp-tab.on{background:#fff;color:var(--jade);box-shadow:inset 0 0 0 1px var(--line);font-weight:500}
+.sp-body{flex:1;overflow-y:auto;padding:13px}
+.src{
+  background:#fff;border:1px solid var(--line);border-radius:12px;padding:13px;margin-bottom:11px;
+  transition:.18s;cursor:pointer;
+}
+.src:hover{border-color:rgba(33,90,89,.28)}
+.src.on{border-color:rgba(237,114,63,.5);box-shadow:0 0 0 3px rgba(237,114,63,.09)}
+.src-top{display:flex;align-items:center;gap:7px;margin-bottom:8px}
+.src-num{
+  width:18px;height:18px;border-radius:5px;display:grid;place-items:center;flex:0 0 18px;
+  background:var(--orange-05);color:var(--orange-d);font-size:10px;font-weight:700;border:1px solid rgba(237,114,63,.2);
+}
+.src-doc{font-size:11.3px;color:var(--jade);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.src-score{margin-left:auto;font-size:10px;color:var(--ink-4);font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:5px}
+.score-bar{width:34px;height:3px;border-radius:2px;background:var(--line-soft);overflow:hidden}
+.score-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--jade-soft),var(--jade));border-radius:2px}
+.quote{
+  border-left:3px solid var(--orange);background:var(--orange-05);border-radius:0 8px 8px 0;
+  padding:9px 11px;font-family:var(--serif);font-size:12.6px;line-height:1.95;color:#2B3634;
+}
+.quote .meta{font-family:var(--sans);font-size:10px;color:var(--orange-d);letter-spacing:.04em;margin-bottom:5px;opacity:.8}
+.quote mark{background:rgba(237,114,63,.22);color:inherit;padding:1px 2px;border-radius:2px}
+.src-foot{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:10.5px;color:var(--ink-4)}
+.src-foot .link{color:var(--jade);cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.src-foot .link:hover{color:var(--orange-d)}
+.sp-empty{text-align:center;padding:40px 20px;color:var(--ink-4);font-size:12px}
+
+/* ================= 文档库 ================= */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+.stat{
+  background:#fff;border:1px solid var(--line);border-radius:12px;padding:13px 15px;position:relative;overflow:hidden;
+}
+.stat b{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--jade-d);letter-spacing:.02em;font-variant-numeric:tabular-nums}
+.stat span{font-size:10.5px;color:var(--ink-4);letter-spacing:.1em;margin-left:6px}
+.stat .bar{position:absolute;left:0;bottom:0;height:2px;background:var(--orange);opacity:.7}
+.stat:nth-child(2) .bar{background:var(--jade-soft)}
+
+.dropzone{
+  border:1.5px dashed rgba(33,90,89,.34);border-radius:15px;background:rgba(255,255,255,.62);
+  padding:18px 20px;display:flex;align-items:center;gap:16px;transition:.2s;margin-bottom:18px;
+}
+.dropzone:hover{background:#fff;border-color:var(--jade-soft);box-shadow:var(--sh-1)}
+.dz-ico{
+  width:42px;height:42px;border-radius:11px;display:grid;place-items:center;flex:0 0 42px;
+  background:var(--jade-05);color:var(--jade);border:1px solid rgba(33,90,89,.12);
+}
+.dz-txt{flex:1}
+.dz-txt h4{margin:0;font-size:13.5px;font-weight:500}
+.dz-txt p{margin:3px 0 0;font-size:11.5px;color:var(--ink-3)}
+.dz-txt p b{color:var(--jade);font-weight:500}
+.dz-files{display:grid;gap:7px;flex:0 0 268px}
+.up{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--ink-3)}
+.up .nm{width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.up .track{flex:1;height:3px;border-radius:2px;background:var(--line-soft);overflow:hidden}
+.up .track i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--jade-soft),var(--jade))}
+.up .track i.o{background:linear-gradient(90deg,#F09A6E,var(--orange))}
+.up .pc{font-variant-numeric:tabular-nums;color:var(--ink-4);width:30px;text-align:right}
+
+.toolbar{display:flex;align-items:center;gap:9px;margin-bottom:14px}
+.seg{display:flex;padding:3px;background:#F1EEE5;border-radius:9px;gap:2px}
+.seg button{padding:5px 11px;border-radius:6px;font-size:12px;color:var(--ink-3);transition:.15s}
+.seg button.on{background:#fff;color:var(--jade);box-shadow:var(--sh-1);font-weight:500}
+.search{
+  display:flex;align-items:center;gap:7px;height:32px;padding:0 10px;background:#fff;
+  border:1px solid var(--line);border-radius:8px;color:var(--ink-4);transition:.15s;flex:0 0 220px;
+}
+.search:focus-within{border-color:var(--jade-soft);box-shadow:0 0 0 3px rgba(33,90,89,.06)}
+.search input{border:0;outline:0;background:none;font-size:12.5px;width:100%;color:var(--ink)}
+.toolbar .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+
+.lib{display:grid;grid-template-columns:minmax(0,1fr) 372px;gap:20px;align-items:start}
+.doc-list{display:grid;gap:10px}
+.doc-card{
+  display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:start;
+  background:#fff;border:1px solid var(--line);border-radius:13px;padding:15px 16px;transition:.18s;
+}
+.doc-card:hover{border-color:rgba(33,90,89,.3);box-shadow:var(--sh-2);transform:translateY(-1px)}
+.doc-card.on{border-color:rgba(33,90,89,.5);box-shadow:0 0 0 3px rgba(33,90,89,.06)}
+.doc-ico{
+  width:40px;height:48px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  background:var(--orange-05);color:var(--orange-d);border:1px solid rgba(237,114,63,.2);flex:0 0 40px;
+}
+.doc-ico.word{background:var(--jade-05);color:var(--jade);border-color:rgba(33,90,89,.18)}
+.doc-ico span{font-family:var(--mono);font-size:8px;font-weight:700;letter-spacing:.04em}
+.doc-ico b{font-family:var(--serif);font-size:13px;font-weight:600;line-height:1}
+.doc-main{min-width:0}
+.doc-title{font-size:13.8px;font-weight:500;line-height:1.5;color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
+.doc-sub{display:flex;align-items:center;gap:9px;margin-top:6px;font-size:11px;color:var(--ink-4);flex-wrap:wrap}
+.doc-sub .sep{width:1px;height:9px;background:var(--line-2)}
+.doc-tags{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+.doc-act{display:flex;gap:3px;align-items:center}
+.doc-act .icon-btn{width:28px;height:28px}
+.doc-act .icon-btn:hover{background:var(--jade-05);color:var(--jade)}
+.doc-act .icon-btn.del:hover{background:#FBEEEA;color:var(--red)}
+
+.panel{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:sticky;top:0}
+.panel-head{padding:13px 15px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;background:linear-gradient(180deg,#FCFBF6,#fff)}
+.panel-head .t{font-family:var(--serif);font-size:12.8px;font-weight:600;letter-spacing:.06em;color:var(--jade-d)}
+.panel-head .pill{margin-left:auto}
+.panel-body{padding:12px}
+.chap-tools{display:flex;gap:6px;margin-bottom:10px}
+.chap{display:grid;grid-template-columns:24px 1fr auto;gap:9px;align-items:center;padding:7px 8px;border-radius:8px;cursor:pointer;transition:.14s}
+.chap:hover{background:var(--jade-05)}
+.chap.on{background:#F6F9F7;box-shadow:inset 0 0 0 1px rgba(33,90,89,.12)}
+.chap .no{font-family:var(--serif);font-size:11.5px;color:var(--jade-soft);font-variant-numeric:tabular-nums}
+.chap .nm{font-size:12.3px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chap .nm em{font-style:normal;color:var(--ink-4);font-size:10.5px;margin-left:4px}
+.chap .pg{font-size:10.5px;color:var(--ink-4);font-variant-numeric:tabular-nums}
+.chap .sum{grid-column:2/-1;font-size:10.8px;color:var(--ink-3);line-height:1.65;margin-top:2px;padding-right:2px;display:none}
+.chap.on .sum{display:block}
+.sum-card{
+  margin-top:12px;border:1px solid rgba(33,90,89,.16);background:linear-gradient(180deg,#F7FAF8,#fff);
+  border-radius:11px;padding:12px;position:relative;
+}
+.sum-card .lbl{font-size:10px;letter-spacing:.16em;color:var(--jade-soft);text-transform:uppercase;margin-bottom:6px}
+.sum-card p{margin:0;font-size:12.2px;line-height:1.85;color:var(--ink-2);font-family:var(--serif)}
+.sum-card p b{color:var(--jade-d);font-weight:600}
+.sum-foot{display:flex;gap:6px;margin-top:10px}
+
+/* ================= 对比页 ================= */
+.cmp-picker{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.pick{
+  display:flex;align-items:center;gap:9px;height:42px;padding:0 12px;border-radius:10px;
+  border:1px solid var(--line);background:#fff;font-size:12.3px;color:var(--ink-2);cursor:pointer;transition:.16s;
+}
+.pick:hover{border-color:var(--jade-soft)}
+.pick.on{border-color:rgba(33,90,89,.4);background:var(--jade-05);color:var(--jade-d);box-shadow:0 0 0 3px rgba(33,90,89,.05)}
+.pick .cb{width:15px;height:15px;border-radius:4px;border:1.5px solid var(--line-2);display:grid;place-items:center;flex:0 0 15px}
+.pick.on .cb{background:var(--jade);border-color:var(--jade)}
+.pick .cb svg{width:10px;height:10px;color:#fff;opacity:0;stroke-width:3}
+.pick.on .cb svg{opacity:1}
+.pick .pg{margin-left:2px;font-size:10.5px;color:var(--ink-4)}
+.pick.add{border-style:dashed;color:var(--jade);background:transparent}
+
+.cmp-table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;font-size:12.6px}
+.cmp-table th,.cmp-table td{padding:11px 14px;border-bottom:1px solid var(--line-soft);vertical-align:top;line-height:1.75;text-align:left}
+.cmp-table thead th{background:linear-gradient(180deg,#F2F6F4,#EDF3F1);font-family:var(--serif);font-size:12px;letter-spacing:.05em;color:var(--jade-d);border-bottom:1px solid var(--line)}
+.cmp-table tbody th{
+  width:132px;background:#FCFBF6;font-weight:500;color:var(--ink-2);font-size:11.8px;
+  letter-spacing:.06em;white-space:nowrap;
+}
+.cmp-table tr:hover td{background:#FDFCF8}
+.cmp-table .hi{color:var(--orange-d);font-weight:500}
+.cmp-table tr:last-child th,.cmp-table tr:last-child td{border-bottom:0}
+.cmp-grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px;align-items:start}
+
+.diff{border:1px solid var(--line);border-radius:12px;padding:13px 14px;background:#fff;margin-bottom:10px;transition:.16s}
+.diff:hover{border-color:rgba(237,114,63,.35);box-shadow:var(--sh-1)}
+.diff-top{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.diff-top b{font-size:12.8px;font-weight:600;color:var(--ink)}
+.diff p{margin:0;font-size:12.2px;line-height:1.8;color:var(--ink-2)}
+.diff .srcs{display:flex;gap:6px;margin-top:9px}
+
+.bars{display:grid;gap:11px}
+.bar-row{display:grid;grid-template-columns:74px 1fr 34px;gap:10px;align-items:center;font-size:11.5px;color:var(--ink-2)}
+.bar-row .track{height:6px;border-radius:3px;background:#F2EFE6;overflow:hidden}
+.bar-row .track i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--jade-soft),var(--jade))}
+.bar-row:nth-child(2) .track i{background:linear-gradient(90deg,#F2A47C,var(--orange))}
+.bar-row .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-3);font-size:10.5px}
+
+/* ================= 历史页 ================= */
+.hist-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap}
+.hist-toolbar .search{flex:0 0 300px;height:34px}
+.chip-filter{
+  height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:#fff;
+  font-size:11.8px;color:var(--ink-2);display:inline-flex;align-items:center;gap:6px;transition:.15s;
+}
+.chip-filter:hover{border-color:var(--jade-soft);color:var(--jade)}
+.chip-filter.on{background:var(--jade-05);border-color:rgba(33,90,89,.3);color:var(--jade);font-weight:500}
+.selbar{
+  display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:10px;margin-bottom:14px;
+  background:var(--jade-d);color:#fff;font-size:12px;
+  box-shadow:0 14px 30px -22px rgba(23,63,62,1);
+}
+.selbar .n{font-variant-numeric:tabular-nums;font-weight:600;color:#F6C7AE}
+.selbar .sp{flex:1}
+.selbar button{color:rgba(255,255,255,.86);height:26px;padding:0 9px;border-radius:6px;font-size:11.5px;display:inline-flex;align-items:center;gap:5px;transition:.15s}
+.selbar button:hover{background:rgba(255,255,255,.14);color:#fff}
+
+.group-label{
+  display:flex;align-items:center;gap:10px;font-size:10.5px;letter-spacing:.18em;color:var(--ink-4);
+  text-transform:uppercase;margin:20px 0 8px;font-weight:500;
+}
+.group-label::after{content:"";flex:1;height:1px;background:var(--line)}
+.group-label .c{color:var(--ink-4);letter-spacing:0;font-size:10.5px}
+
+.hrow{
+  display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:13px;align-items:center;
+  padding:12px 14px;border:1px solid transparent;border-radius:11px;transition:.15s;cursor:pointer;
+}
+.hrow:hover{background:#fff;border-color:var(--line);box-shadow:var(--sh-1)}
+.hrow.sel{background:#fff;border-color:rgba(33,90,89,.35);box-shadow:0 0 0 3px rgba(33,90,89,.05)}
+.cbx{
+  width:18px;height:18px;border-radius:5px;border:1.5px solid var(--line-2);display:grid;place-items:center;
+  background:#fff;transition:.15s;flex:0 0 18px;
+}
+.hrow.sel .cbx,.cbx.on{background:var(--jade);border-color:var(--jade)}
+.cbx svg{width:12px;height:12px;color:#fff;opacity:0;stroke-width:3.2}
+.cbx svg,.cb svg,.sw svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.hrow.sel .cbx svg,.cbx.on svg{opacity:1}
+.hrow-main{min-width:0}
+.hrow-t{display:flex;align-items:center;gap:8px;font-size:13.4px;color:var(--ink);font-weight:500}
+.hrow-t .pin{color:var(--orange-d)}
+.hrow-t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow-m{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:10.8px;color:var(--ink-4);flex-wrap:wrap}
+.hrow-m .dchip{
+  background:#F4F1E8;border-radius:5px;padding:1px 6px;color:var(--ink-3);font-size:10.4px;
+  max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.hrow-act{display:flex;align-items:center;gap:2px;opacity:.34;transition:.15s}
+.hrow:hover .hrow-act,.hrow.sel .hrow-act{opacity:1}
+.hrow-act .icon-btn{width:27px;height:27px}
+.hrow-act .icon-btn:hover{background:var(--jade-05);color:var(--jade)}
+.hrow-act .icon-btn.del:hover{background:#FBEEEA;color:var(--red)}
+.hrow-time{font-size:11px;color:var(--ink-4);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ================= 弹窗 ================= */
+.overlay{
+  position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;padding:30px;
+  background:rgba(19,38,37,.34);backdrop-filter:blur(3px);
+}
+.overlay.show{display:flex;animation:fade .18s ease}
+.modal{
+  width:800px;max-height:88vh;background:var(--paper);border-radius:18px;overflow:hidden;
+  box-shadow:var(--sh-3);border:1px solid rgba(255,255,255,.5);display:flex;flex-direction:column;
+  animation:pop .22s cubic-bezier(.2,.8,.3,1);
+}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+.m-head{padding:17px 20px 14px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:12px;background:#fff}
+.m-head h3{margin:0;font-family:var(--serif);font-size:16.5px;font-weight:600;letter-spacing:.04em;color:var(--jade-dd)}
+.m-head p{margin:4px 0 0;font-size:11.5px;color:var(--ink-3)}
+.m-body{padding:18px 20px;overflow-y:auto;display:grid;grid-template-columns:1fr 268px;gap:20px}
+.f-label{font-size:10.5px;letter-spacing:.16em;color:var(--ink-4);text-transform:uppercase;margin:0 0 9px;font-weight:500}
+.f-label:not(:first-child){margin-top:18px}
+.fmt-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.fmt{
+  border:1px solid var(--line);border-radius:11px;background:#fff;padding:11px 11px 10px;text-align:left;transition:.16s;
+}
+.fmt:hover{border-color:var(--jade-soft)}
+.fmt.on{border-color:rgba(33,90,89,.45);background:var(--jade-05);box-shadow:0 0 0 3px rgba(33,90,89,.05)}
+.fmt .fi2{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;background:var(--paper-2);color:var(--jade);margin-bottom:8px}
+.fmt.on .fi2{background:var(--jade);color:#fff}
+.fmt b{display:block;font-size:12.2px;font-weight:600;color:var(--ink)}
+.fmt span{display:block;font-size:10.3px;color:var(--ink-4);margin-top:3px;line-height:1.5}
+.opt-list{display:grid;gap:7px}
+.opt{display:flex;align-items:center;gap:9px;font-size:12.2px;color:var(--ink-2);cursor:pointer}
+.opt .cbx{width:16px;height:16px;flex:0 0 16px}
+.opt .cbx svg{width:10px;height:10px}
+.opt.on .cbx{background:var(--jade);border-color:var(--jade)}
+.opt.on .cbx svg{opacity:1}
+.opt .hint{margin-left:auto;font-size:10.3px;color:var(--ink-4)}
+.m-preview{background:linear-gradient(160deg,#1B4E4C,#123433);border-radius:12px;padding:14px;color:#DCE8E6;align-self:start}
+.m-preview .ph{font-size:9.5px;letter-spacing:.18em;color:rgba(220,232,230,.5);text-transform:uppercase;margin-bottom:10px}
+.tree{font-family:var(--mono);font-size:10.5px;line-height:2.05;color:#BFD4D1}
+.tree .f{color:#F6C7AE}
+.tree .d{color:#8FB3AF}
+.tree .c{color:rgba(191,212,209,.45);font-style:normal}
+.tree .idx{color:#EAD9AE}
+.m-foot{padding:13px 20px;border-top:1px solid var(--line);display:flex;align-items:center;gap:9px;background:#fff}
+.m-foot .note{font-size:11px;color:var(--ink-4);margin-right:auto;display:flex;align-items:center;gap:6px}
+
+/* ================= 设计规范页 ================= */
+.sw-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:8px}
+.sw-card{border-radius:11px;overflow:hidden;border:1px solid var(--line);background:#fff}
+.sw-color{height:64px;display:flex;align-items:flex-end;padding:7px 9px;font-family:var(--mono);font-size:9.5px;letter-spacing:.04em}
+.sw-meta{padding:7px 9px}
+.sw-meta b{display:block;font-size:11px;font-weight:500}
+.sw-meta span{font-size:9.5px;color:var(--ink-4)}
+.type-row{display:flex;align-items:baseline;gap:14px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.type-row .lb{width:78px;font-size:10.5px;color:var(--ink-4);letter-spacing:.1em;flex:0 0 78px}
+.comp-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px dashed var(--line)}
+.nav-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.nav-card{
+  border:1px solid var(--line);border-radius:11px;padding:13px;background:#fff;transition:.16s;cursor:pointer;
+  display:flex;gap:11px;align-items:flex-start;
+}
+.nav-card:hover{border-color:var(--jade-soft);box-shadow:var(--sh-1);transform:translateY(-1px)}
+.nav-card .no{font-family:var(--serif);font-size:15px;color:var(--orange);font-weight:600;line-height:1.2}
+.nav-card b{font-size:12.4px;display:block;font-weight:500}
+.nav-card span{font-size:10.6px;color:var(--ink-4);display:block;margin-top:3px;line-height:1.55}
+
+/* ================= 提示 ================= */
+.toast{
+  position:fixed;left:50%;bottom:32px;transform:translate(-50%,14px);z-index:99;
+  background:var(--jade-dd);color:#fff;font-size:12.4px;padding:10px 16px;border-radius:9px;
+  box-shadow:0 20px 40px -20px rgba(0,0,0,.6);opacity:0;pointer-events:none;transition:.24s;
+  display:flex;align-items:center;gap:8px;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:1420px){
+  .source-panel{width:360px;flex:0 0 360px}
+  .lib{grid-template-columns:minmax(0,1fr) 330px}
+  .cmp-grid{grid-template-columns:minmax(0,1fr) 300px}
+  .quick-grid{grid-template-columns:repeat(2,1fr)}
+}
+@media (max-width:1120px){
+  .sidebar{width:228px;flex:0 0 228px}
+  .source-panel{display:none}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .lib,.cmp-grid{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></symbol>
+<symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="14" rx="1.5"/><rect x="14" y="5" width="7" height="14" rx="1.5"/><path d="M6.5 9.5h0M17.5 14.5h0"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-8-8-4z"/></symbol>
+<symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 16.5l.7 1.9 1.8.7-1.8.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10.5 13.5a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M13.5 10.5a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1-1"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-.8 6.2 3.3 3.3H5.5l3.3-3.3z"/><path d="M12 12.5V21"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18.5" cy="12" r="1.2" fill="currentColor"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M4.5 19.5h15"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.8h5V7"/><path d="M6.5 7l.9 12.5a1.6 1.6 0 0 0 1.6 1.5h6a1.6 1.6 0 0 0 1.6-1.5L17.5 7"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4.5 19.5H8L19 8.5 15.5 5 4.5 16z"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+<symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M15 4.5v15"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="10.5" height="10.5" rx="2"/><path d="M6 15H4.8A1.8 1.8 0 0 1 3 13.2V4.8A1.8 1.8 0 0 1 4.8 3h8.4A1.8 1.8 0 0 1 15 4.8V6"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v18H6.5A2.5 2.5 0 0 1 4 18.5z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H13v18h4.5A2.5 2.5 0 0 0 20 18.5z"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></symbol>
+<symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5.5h16l-6.2 7.3V19l-3.6 1.8v-8z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13.5 6.5L19 12l-5.5 5.5"/></symbol>
+<symbol id="i-quote" viewBox="0 0 24 24"><path d="M9 7H5.5A1.5 1.5 0 0 0 4 8.5v4A1.5 1.5 0 0 0 5.5 14H8v1.5A2.5 2.5 0 0 1 5.5 18"/><path d="M19 7h-3.5A1.5 1.5 0 0 0 14 8.5v4A1.5 1.5 0 0 0 15.5 14H18v1.5A2.5 2.5 0 0 1 15.5 18"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 2.5v6c0 4.2-2.9 7.6-7 9.5-4.1-1.9-7-5.3-7-9.5v-6z"/><path d="M9 12l2 2 4-4"/></symbol>
+<symbol id="i-thumb" viewBox="0 0 24 24"><path d="M7 10.5l3.5-7a2 2 0 0 1 3.8 1V10h4.3a2 2 0 0 1 2 2.4l-1 6A2 2 0 0 1 17.5 20H7z"/><path d="M7 10.5V20H4.5V10.5z"/></symbol>
+</defs></svg>
+<div class="app">
+<!-- ===================== 侧边栏 ===================== -->
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M5.5 15.5c2.1-2.6 5.4-2.6 7.5 0s5.4 2.6 7.5 0" stroke="#fff" stroke-opacity=".92" stroke-width="1.5" stroke-linecap="round"/><path d="M5.5 10.5c2.1-2.6 5.4-2.6 7.5 0s5.4 2.6 7.5 0" stroke="#fff" stroke-opacity=".6" stroke-width="1.5" stroke-linecap="round"/><circle cx="16.6" cy="6.4" r="1.9" fill="#ED723F"/></svg>
+    </div>
+    <div class="brand-txt">
+      <div class="brand-name">文溯</div>
+      <div class="brand-sub">Wensu · Thesis RAG</div>
+    </div>
+  </div>
+
+  <div class="side-scroll">
+    <button class="btn-new" data-route="home">
+      <svg class="i sm"><use href="#i-plus"/></svg>
+      新建问答
+      <kbd>⌘ K</kbd>
+    </button>
+
+    <div class="side-nav">
+      <a href="#/library" data-route="library" data-nav="library">
+        <svg class="i"><use href="#i-folder"/></svg> 文档库
+        <span class="cnt">12</span>
+      </a>
+      <a href="#/compare" data-route="compare" data-nav="compare">
+        <svg class="i"><use href="#i-compare"/></svg> 跨文档对比
+      </a>
+      <a href="#/history" data-route="history" data-nav="history">
+        <svg class="i"><use href="#i-clock"/></svg> 问答历史
+        <span class="cnt">24</span>
+      </a>
+    </div>
+
+    <div class="side-label"><span>最近问答</span><b>置顶 1</b></div>
+    <div class="chat-item on"><i class="dot"></i><span>第三章架构与用例一致性核查</span></div>
+    <div class="chat-item"><i class="dot"></i><span>传染病模型稳定性分析方法对比</span></div>
+    <div class="chat-item"><i class="dot"></i><span>与《传染病模型的稳定性分析》对比</span></div>
+    <div class="chat-item"><i class="dot"></i><span>第五章实验数据是否支撑结论</span></div>
+    <div class="chat-item"><i class="dot"></i><span>第五章实验数据是否支撑结论</span></div>
+    <div class="chat-item"><i class="dot"></i><span>参考文献格式规范化</span></div>
+
+    <div class="side-label"><span>今天</span><b>3</b></div>
+    <div class="chat-item"><i class="dot"></i><span>文献综述部分时间线梳理</span></div>
+    <div class="chat-item"><i class="dot"></i><span>系统功能模块划分建议</span></div>
+    <div class="chat-item"><i class="dot"></i><span>向量库选型对比（FAISS/Milvus）</span></div>
+
+    <div class="side-label"><span>7 天内</span><b>8</b></div>
+    <div class="chat-item"><i class="dot"></i><span>摘要与结论的表述冲突</span></div>
+    <div class="chat-item"><i class="dot"></i><span>第四章界面设计说明</span></div>
+  </div>
+
+  <div class="side-foot">
+    <div class="avatar">珲</div>
+    <div class="user-meta">
+      <div class="user-name">李</div>
+      <div class="user-plan">本科生 · 毕设空间</div>
+    </div>
+    <button class="icon-btn" title="导出全部记录" data-export="all"><svg class="i"><use href="#i-download"/></svg></button>
+  </div>
+</aside>
+
+<!-- ===================== 主区 ===================== -->
+<div class="main">
+  <header class="topbar">
+    <div class="tb-title" id="tbTitle">新建问答</div>
+    <div class="tb-meta">
+      <span class="tb-sep"></span>
+      <span>文档 <em>4</em></span>
+      <span>·</span>
+      <span>命中片段 <em>3,204</em></span>
+      <span>·</span>
+      <span>引用覆盖 <em>100%</em></span>
+    </div>
+    <div class="tb-right">
+      <button class="btn ghost" data-panel="toggle" title="原文溯源面板">
+        <svg class="i"><use href="#i-panel"/></svg> 溯源
+      </button>
+      <button class="btn" data-export="current">
+        <svg class="i"><use href="#i-download"/></svg> 导出记录
+      </button>
+      <button class="icon-btn"><svg class="i"><use href="#i-more"/></svg></button>
+    </div>
+  </header>
+
+  <!-- ================= 视图：欢迎 ================= -->
+  <section class="view active" id="v-home">
+    <div class="welcome">
+      <div class="hero">
+        <span class="eyebrow">Thesis Retrieval · 毕设文献知识库</span>
+        <h1>把整本毕设交给文溯，<br>每一句回答都<span class="accent">有据可查</span>。</h1>
+        <p>批量上传 PDF / Word 毕设文档，用自然语言提问。文溯给出答案的同时标注它来自第几页、第几段；没有检索到依据时，它会直接告诉你「文档中没有提到」。</p>
+        <div class="hero-stats">
+          <div class="hs"><b>12</b><span>篇文档</span></div>
+          <div class="hs"><b>148</b><span>个章节</span></div>
+          <div class="hs"><b>3,204</b><span>向量片段</span></div>
+          <div class="hs"><b>0</b><span>无依据陈述</span></div>
+        </div>
+      </div>
+
+      <div class="composer">
+        <textarea rows="2" placeholder="针对 4 篇文档提问，例如：第三章的系统架构和 3.2 节的用例描述一致吗？"></textarea>
+        <div class="cmp-row">
+          <button class="cmp-tool"><svg class="i sm"><use href="#i-upload"/></svg> 上传文档</button>
+          <button class="cmp-tool"><svg class="i sm"><use href="#i-book"/></svg> 范围：全部 4 篇</button>
+          <button class="cmp-tool on"><span class="sw"><svg><use href="#i-check"/></svg></span> 深度检索</button>
+          <button class="cmp-tool on"><span class="sw"><svg><use href="#i-check"/></svg></span> 强制溯源</button>
+          <button class="send" data-route="chat"><svg class="i"><use href="#i-send"/></svg></button>
+        </div>
+        <div class="cmp-hint">
+          <svg class="i sm"><use href="#i-shield"/></svg>
+          强制溯源开启：答案仅由文档片段生成，并逐句标注出处
+          <span style="margin-left:auto"><span class="kbd">Enter</span> 发送 · <span class="kbd">Shift+Enter</span> 换行</span>
+        </div>
+      </div>
+
+      <div class="quick-grid">
+        <button class="quick" data-route="library">
+          <div class="q-ico"><svg class="i"><use href="#i-upload"/></svg></div>
+          <div class="q-title">批量上传文档</div>
+          <div class="q-desc">PDF / DOCX 一次拖入，自动识别章节、页码与表格</div>
+          <svg class="i sm q-arrow"><use href="#i-arrow"/></svg>
+        </button>
+        <button class="quick" data-route="library">
+          <div class="q-ico"><svg class="i"><use href="#i-text"/></svg></div>
+          <div class="q-title">章节自动总结</div>
+          <div class="q-desc">按目录结构逐章生成一句话摘要，可一键导出</div>
+          <svg class="i sm q-arrow"><use href="#i-arrow"/></svg>
+        </button>
+        <button class="quick" data-route="compare">
+          <div class="q-ico"><svg class="i"><use href="#i-compare"/></svg></div>
+          <div class="q-title">跨文档对比</div>
+          <div class="q-desc">把两篇文献的方法、数据与结论放进同一张表</div>
+          <svg class="i sm q-arrow"><use href="#i-arrow"/></svg>
+        </button>
+        <button class="quick" data-route="history">
+          <div class="q-ico"><svg class="i"><use href="#i-clock"/></svg></div>
+          <div class="q-title">问答历史</div>
+          <div class="q-desc">检索、置顶、批量导出，格式兼容 DeepSeek</div>
+          <svg class="i sm q-arrow"><use href="#i-arrow"/></svg>
+        </button>
+      </div>
+
+      <div class="recent">
+        <div class="recent-head"><h4>最近解析</h4><span class="line"></span><span style="font-size:11px;color:var(--ink-4)">查看全部 →</span></div>
+        <div class="recent-list">
+          <div class="recent-item" data-route="library">
+            <div class="fi">PDF</div>
+            <div class="t">中北大学开设沙滩排球选项课的可行性研究</div>
+            <div class="pill jade">已解析 · 12 章</div>
+            <div class="m">10 分钟前</div>
+          </div>
+          <div class="recent-item" data-route="library">
+            <div class="fi">PDF</div>
+            <div class="t">传染病模型的稳定性分析</div>
+            <div class="pill jade">已解析 · 7 章</div>
+            <div class="m">1 小时前</div>
+          </div>
+          <div class="recent-item" data-route="library">
+            <div class="fi">PDF</div>
+            <div class="t">基于DSP_GPS_GSM_GIS的移动目标定位与监控系统设计研究</div>
+            <div class="pill orange"><i class="live"></i>解析中 78%</div>
+            <div class="m">刚刚</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 视图：对话 ================= -->
+  <section class="view chat" id="v-chat">
+    <div class="chat-body">
+      <div class="chat-scroll">
+        <div class="thread">
+          <div class="msg-user">
+            <div class="bubble">
+              第三章的系统架构设计，和 3.2 节的用例描述是否一致？如果存在矛盾，请指出具体位置并给出修改建议。
+              <div class="bt"><span>已选 4 篇文档</span><span>·</span><span>10:42</span></div>
+            </div>
+          </div>
+
+          <div class="msg-ai">
+            <div class="ai-head">
+              <div class="ai-mark"><svg viewBox="0 0 24 24" fill="none"><path d="M5.5 15.5c2.1-2.6 5.4-2.6 7.5 0s5.4 2.6 7.5 0" stroke="#fff" stroke-opacity=".9" stroke-width="1.5" stroke-linecap="round"/><circle cx="16.6" cy="6.4" r="1.9" fill="#ED723F"/></svg></div>
+              <div class="ai-name">文溯</div>
+              <div class="ai-badges">
+                <span class="pill jade"><svg class="i sm" style="width:11px;height:11px"><use href="#i-shield"/></svg> 引用覆盖 100%</span>
+                <span class="pill gray">4 段原文</span>
+              </div>
+            </div>
+
+            <div class="think open">
+              <div class="think-head" data-think>
+                <svg class="i sm"><use href="#i-spark"/></svg>
+                <span>已完成 <b style="color:var(--jade)">7 步</b>检索核对 · 用时 4.2 秒 · 命中 4 个段落</span>
+                <svg class="i sm caret"><use href="#i-chev"/></svg>
+              </div>
+              <div class="think-steps">
+                <div class="step"><i></i><span>解析问题意图：<b>架构层级归属</b> / <b>数据流向</b> 两类比对</span><span class="n">0.2s</span></div>
+                <div class="step"><i></i><span>全文向量检索 3,204 个片段，召回 Top-24</span><span class="n">0.6s</span></div>
+                <div class="step"><i></i><span>按章节结构定位 3.1、3.1.2、3.1.3 与 3.2.1–3.2.3 共 6 个候选段</span><span class="n">0.4s</span></div>
+                <div class="step"><i></i><span>重排模型精排，保留相关性 &gt; 0.82 的 4 段</span><span class="n">0.9s</span></div>
+                <div class="step"><i></i><span>交叉验证：将「四层架构」与「用例中的层级描述」逐项制表比对</span><span class="n">1.6s</span></div>
+                <div class="step"><i></i><span>冲突判定：<b>2 处层级归属不一致</b>，1 处一致</span><span class="n">0.3s</span></div>
+                <div class="step"><i></i><span>生成答案，逐句绑定原文片段并标注页码</span><span class="n">0.2s</span></div>
+              </div>
+            </div>
+
+            <div class="answer">
+              <p>我把 <strong>3.1 系统架构</strong>（p.12–13）与 <strong>3.2 用例描述</strong>（p.15–16）逐项做了对照，发现 <strong>2 处实质性矛盾</strong>，都集中在「模块到底属于哪一层」这个问题上<span class="cite on" data-cite="1">1</span><span class="cite" data-cite="2">2</span>。</p>
+
+              <h3>一、逐项比对结果</h3>
+              <table class="tbl">
+                <thead><tr><th style="width:96px">比对项</th><th>3.1 系统架构（p.12）</th><th>3.2 用例描述（p.15–16）</th><th style="width:62px">判定</th></tr></thead>
+                <tbody>
+                  <tr><td class="k">解析模块</td><td>独立为「文档解析层」，位于检索层之上</td><td>写作「检索层内置的解析子模块」</td><td><span class="pill orange">冲突</span></td></tr>
+                  <tr><td class="k">对比模块</td><td>归属于检索层，消费向量片段</td><td>「接收生成层返回的结构化答案」</td><td><span class="pill orange">冲突</span></td></tr>
+                  <tr><td class="k">主链路</td><td>上传 → 解析 → 检索 → 生成 → 展示</td><td>同一顺序，五步一致</td><td><span class="pill jade">一致</span></td></tr>
+                </tbody>
+              </table>
+
+              <h3>二、两处矛盾的具体位置</h3>
+              <ol>
+                <li><strong>文档解析层的归属自相矛盾。</strong>架构图把解析层画成独立的第四层，并说明「独立部署、可水平扩展」<span class="cite" data-cite="1">1</span>；而 3.2.1 却写「由检索层内置的解析子模块完成版面还原与切分」<span class="cite" data-cite="2">2</span>。二者对同一模块的层级归属不同，答辩时容易被追问。</li>
+                <li><strong>对比模块的数据来源不一致。</strong>3.1.3 明确检索层对外只暴露 <em>retrieve()</em> 与 <em>rerank()</em> 两个接口<span class="cite" data-cite="4">4</span>，对比模块因此只能拿到向量片段；但 3.2.3 写的是「接收生成层返回的结构化答案」<span class="cite" data-cite="3">3</span>，跨越了架构图中并不存在的调用边。</li>
+              </ol>
+
+              <h3>三、修改建议</h3>
+              <ol>
+                <li>统一采用<strong>四层架构</strong>的说法：把 3.2.1 改为「由独立的文档解析层完成版面还原与切分，结果写入向量库与章节索引」，同时保留 3.1 中「可水平扩展」的表述。</li>
+                <li>对比模块二选一：若要消费自然语言答案，需在架构图中补一条「生成层 → 对比模块」的虚线调用边，并在 3.1.3 补充接口；若只做结构对齐，则把 3.2.3 改为「读取检索层返回的向量片段」。</li>
+                <li>建议在图 3-1 图注中补一句「模块归属以本节为准，第 3.2 节仅描述交互流程」，从体例上杜绝后文再出现层级冲突。</li>
+              </ol>
+
+              <div class="evidence">
+                <div class="ev-card" data-cite="1">
+                  <div class="ev-num">1</div>
+                  <div>
+                    <div class="ev-txt"><b>§3.1 总体架构：</b>「系统总体采用前后端分离的四层架构：文档解析层、检索层、生成层与展示层。其中解析层独立部署，可依据文档量水平扩展……」</div>
+                    <div class="ev-meta"><span>主文档 · p.12</span><span>相关度 0.94</span><span>PDF 第 12 页</span></div>
+                  </div>
+                  <svg class="i sm ev-open"><use href="#i-arrow"/></svg>
+                </div>
+                <div class="ev-card" data-cite="2">
+                  <div class="ev-num">2</div>
+                  <div>
+                    <div class="ev-txt"><b>§3.2.1 上传用例：</b>「用户上传 PDF / DOCX 文档后，由检索层内置的解析子模块完成版面还原与切分，并写入向量库。」</div>
+                    <div class="ev-meta"><span>主文档 · p.15</span><span>相关度 0.91</span><span>PDF 第 15 页</span></div>
+                  </div>
+                  <svg class="i sm ev-open"><use href="#i-arrow"/></svg>
+                </div>
+                <div class="ev-card" data-cite="3">
+                  <div class="ev-num">3</div>
+                  <div>
+                    <div class="ev-txt"><b>§3.2.3 对比用例：</b>「跨文档对比模块接收生成层返回的结构化答案，按维度对齐后再交由展示层渲染。」</div>
+                    <div class="ev-meta"><span>主文档 · p.16</span><span>相关度 0.88</span><span>PDF 第 16 页</span></div>
+                  </div>
+                  <svg class="i sm ev-open"><use href="#i-arrow"/></svg>
+                </div>
+              </div>
+
+              <div class="ai-foot">
+                <span class="qbadge"><svg class="i sm" style="width:12px;height:12px"><use href="#i-shield"/></svg> 4 处论断均对应原文 · 未发现无依据陈述</span>
+                <button class="act"><svg class="i sm"><use href="#i-copy"/></svg> 复制</button>
+                <button class="act"><svg class="i sm"><use href="#i-refresh"/></svg> 重新生成</button>
+                <button class="act"><svg class="i sm"><use href="#i-thumb"/></svg> 有帮助</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="source-panel" id="sourcePanel">
+        <div class="sp-head">
+          <div class="sp-title"><svg class="i sm"><use href="#i-quote"/></svg> 原文溯源</div>
+          <span class="pill orange">4 段</span>
+          <button class="icon-btn" data-panel="close"><svg class="i sm"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="sp-tabs">
+          <button class="sp-tab on">原文片段</button>
+          <button class="sp-tab">章节结构</button>
+          <button class="sp-tab">命中统计</button>
+        </div>
+        <div class="sp-body">
+          <div class="src on" data-src="1">
+            <div class="src-top"><div class="src-num">1</div><div class="src-doc">主文档 · 第 3 章</div><div class="src-score"><span>0.94</span><span class="score-bar"><i style="width:94%"></i></span></div></div>
+            <div class="quote">
+              <div class="meta">§3.1 总体架构 · 第 12 页 · 第 2 段</div>
+              系统总体采用前后端分离的<mark>四层架构</mark>：文档解析层、检索层、生成层与展示层。其中<mark>解析层独立部署</mark>，可依据文档量水平扩展，与检索层通过消息队列解耦。
+            </div>
+            <div class="src-foot"><span>已定位 PDF p.12</span><span class="link"><svg class="i sm" style="width:12px;height:12px"><use href="#i-link"/></svg> 打开原文</span><span class="link" style="margin-left:auto"><svg class="i sm" style="width:12px;height:12px"><use href="#i-copy"/></svg> 复制</span></div>
+          </div>
+          <div class="src" data-src="2">
+            <div class="src-top"><div class="src-num">2</div><div class="src-doc">主文档 · 第 3 章</div><div class="src-score"><span>0.91</span><span class="score-bar"><i style="width:91%"></i></span></div></div>
+            <div class="quote">
+              <div class="meta">§3.2.1 上传用例 · 第 15 页 · 第 1 段</div>
+              用户上传 PDF / DOCX 文档后，由<mark>检索层内置的解析子模块</mark>完成版面还原与切分，并写入向量库。
+            </div>
+            <div class="src-foot"><span>已定位 PDF p.15</span><span class="link"><svg class="i sm" style="width:12px;height:12px"><use href="#i-link"/></svg> 打开原文</span></div>
+          </div>
+          <div class="src" data-src="3">
+            <div class="src-top"><div class="src-num">3</div><div class="src-doc">主文档 · 第 3 章</div><div class="src-score"><span>0.88</span><span class="score-bar"><i style="width:88%"></i></span></div></div>
+            <div class="quote">
+              <div class="meta">§3.2.3 对比用例 · 第 16 页 · 第 2 段</div>
+              跨文档对比模块<mark>接收生成层返回的结构化答案</mark>，按维度对齐后再交由展示层渲染。
+            </div>
+            <div class="src-foot"><span>已定位 PDF p.16</span><span class="link"><svg class="i sm" style="width:12px;height:12px"><use href="#i-link"/></svg> 打开原文</span></div>
+          </div>
+          <div class="src" data-src="4">
+            <div class="src-top"><div class="src-num">4</div><div class="src-doc">主文档 · 第 3 章</div><div class="src-score"><span>0.86</span><span class="score-bar"><i style="width:86%"></i></span></div></div>
+            <div class="quote">
+              <div class="meta">§3.1.3 接口设计 · 第 13 页 · 第 1 段</div>
+              检索层向上仅暴露 <mark>retrieve()</mark> 与 <mark>rerank()</mark> 两个接口，其余内部实现对外不可见。
+            </div>
+            <div class="src-foot"><span>已定位 PDF p.13</span><span class="link"><svg class="i sm" style="width:12px;height:12px"><use href="#i-link"/></svg> 打开原文</span></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="composer-wrap">
+      <div class="scope-chips">
+        <span class="scope"><svg class="i sm" style="width:12px;height:12px"><use href="#i-file"/></svg> 中北大学开设沙滩排球选项课的可行性研究 <span class="x">✕</span></span>
+        <span class="scope"><svg class="i sm" style="width:12px;height:12px"><use href="#i-file"/></svg> 传染病模型的稳定性分析 <span class="x">✕</span></span>
+        <span class="scope"><svg class="i sm" style="width:12px;height:12px"><use href="#i-file"/></svg> 化工仿真系统的研究与开发 <span class="x">✕</span></span>
+        <span class="scope add"><svg class="i sm" style="width:12px;height:12px"><use href="#i-plus"/></svg> 追加文档</span>
+      </div>
+      <div class="composer">
+        <textarea rows="1" placeholder="继续追问，例如：按你的建议，把 3.2.1 改写一遍"></textarea>
+        <div class="cmp-row">
+          <button class="cmp-tool"><svg class="i sm"><use href="#i-upload"/></svg></button>
+          <button class="cmp-tool on"><span class="sw"><svg><use href="#i-check"/></svg></span> 深度检索</button>
+          <button class="cmp-tool on"><span class="sw"><svg><use href="#i-check"/></svg></span> 强制溯源</button>
+          <button class="send"><svg class="i"><use href="#i-send"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+<!-- ================= 视图：文档库 ================= -->
+  <section class="view" id="v-library">
+    <div class="page-head">
+      <div>
+        <span class="eyebrow">Documents · 毕设资料</span>
+        <h1 class="page-title">文档库</h1>
+        <p class="page-sub">上传后的文档会自动完成版面还原、章节识别与向量化，解析结果可直接用于问答与对比。</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn"><svg class="i"><use href="#i-refresh"/></svg> 重建索引</button>
+        <button class="btn primary"><svg class="i"><use href="#i-upload"/></svg> 批量上传</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><b>12</b><span>篇文档</span><i class="bar" style="width:82%"></i></div>
+      <div class="stat"><b>148</b><span>个章节</span><i class="bar" style="width:64%"></i></div>
+      <div class="stat"><b>3,204</b><span>向量片段</span><i class="bar" style="width:46%"></i></div>
+      <div class="stat"><b>9 / 12</b><span>已完成解析</span><i class="bar" style="width:75%"></i></div>
+    </div>
+
+    <div class="dropzone">
+      <div class="dz-ico"><svg class="i lg"><use href="#i-upload"/></svg></div>
+      <div class="dz-txt">
+        <h4>把 PDF / Word 拖到这里，或 <span style="color:var(--orange-d);cursor:pointer">选择文件</span></h4>
+        <p>单文件 ≤ 80 MB，支持批量 · 自动识别<b>目录、图表、公式</b>与页眉页脚</p>
+      </div>
+      <div class="dz-files">
+        <div class="up"><span class="nm">基于DSP_GPS_GSM_GIS的移动目标定位与监控系统设计研究_张樨.pdf</span><span class="track"><i class="o" style="width:78%"></i></span><span class="pc">78%</span></div>
+        <div class="up"><span class="nm">英语专业本科毕业论文文献综述体裁分析_张雅珺.pdf</span><span class="track"><i style="width:100%"></i></span><span class="pc">完成</span></div>
+        <div class="up"><span class="nm">论微信对大学生思想政治教育的影响研究_李海清.pdf</span><span class="track"><i style="width:34%"></i></span><span class="pc">34%</span></div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="seg">
+        <button class="on">全部 12</button>
+        <button>已解析 9</button>
+        <button>解析中 1</button>
+        <button>失败 2</button>
+      </div>
+      <div class="search"><svg class="i sm"><use href="#i-search"/></svg><input placeholder="搜索文档名或章节"></div>
+      <div class="right">
+        <button class="chip-filter on"><svg class="i sm" style="width:13px;height:13px"><use href="#i-filter"/></svg> 按上传时间</button>
+        <button class="icon-btn" style="border:1px solid var(--line);background:#fff"><svg class="i sm"><use href="#i-grid"/></svg></button>
+      </div>
+    </div>
+
+    <div class="lib">
+      <div class="doc-list">
+        <div class="doc-card on">
+          <div class="doc-ico"><svg class="i sm" style="width:14px;height:14px"><use href="#i-file"/></svg><span>PDF</span></div>
+          <div class="doc-main">
+            <div class="doc-title">中北大学开设沙滩排球选项课的可行性研究</div>
+            <div class="doc-sub"><span>62 页</span><i class="sep"></i><span>4.8 万字</span><i class="sep"></i><span>12 章</span><i class="sep"></i><span>1,286 片段</span><i class="sep"></i><span>10 分钟前</span></div>
+            <div class="doc-tags"><span class="pill jade">已解析</span><span class="pill gray">中文学位论文</span><span class="pill gray">含 18 张图表</span></div>
+          </div>
+          <div class="doc-act">
+            <button class="icon-btn" title="章节总结"><svg class="i sm"><use href="#i-text"/></svg></button>
+            <button class="icon-btn" title="加入对比"><svg class="i sm"><use href="#i-compare"/></svg></button>
+            <button class="icon-btn" title="导出"><svg class="i sm"><use href="#i-download"/></svg></button>
+            <button class="icon-btn del" title="删除"><svg class="i sm"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="doc-card">
+          <div class="doc-ico"><svg class="i sm" style="width:14px;height:14px"><use href="#i-file"/></svg><span>PDF</span></div>
+          <div class="doc-main">
+            <div class="doc-title">传染病模型的稳定性分析</div>
+            <div class="doc-sub"><span>48 页</span><i class="sep"></i><span>3.6 万字</span><i class="sep"></i><span>7 章</span><i class="sep"></i><span>942 片段</span><i class="sep"></i><span>1 小时前</span></div>
+            <div class="doc-tags"><span class="pill jade">已解析</span><span class="pill gray">对比文献</span></div>
+          </div>
+          <div class="doc-act">
+            <button class="icon-btn"><svg class="i sm"><use href="#i-text"/></svg></button>
+            <button class="icon-btn"><svg class="i sm"><use href="#i-compare"/></svg></button>
+            <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+            <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="doc-card">
+          <div class="doc-ico"><svg class="i sm" style="width:14px;height:14px"><use href="#i-file"/></svg><span>PDF</span></div>
+          <div class="doc-main">
+            <div class="doc-title">化工仿真系统的研究与开发</div>
+            <div class="doc-sub"><span>34 页</span><i class="sep"></i><span>2.4 万字</span><i class="sep"></i><span>5 章</span><i class="sep"></i><span>618 片段</span><i class="sep"></i><span>昨天 21:14</span></div>
+            <div class="doc-tags"><span class="pill jade">已解析</span><span class="pill gray">参考文献</span></div>
+          </div>
+          <div class="doc-act">
+            <button class="icon-btn"><svg class="i sm"><use href="#i-text"/></svg></button>
+            <button class="icon-btn"><svg class="i sm"><use href="#i-compare"/></svg></button>
+            <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+            <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="doc-card">
+          <div class="doc-ico"><svg class="i sm" style="width:14px;height:14px"><use href="#i-file"/></svg><span>PDF</span></div>
+          <div class="doc-main">
+            <div class="doc-title">基于DSP_GPS_GSM_GIS的移动目标定位与监控系统设计研究</div>
+            <div class="doc-sub"><span>12 页</span><i class="sep"></i><span>0.9 万字</span><i class="sep"></i><span>识别中 4 / 5 章</span><i class="sep"></i><span>刚刚</span></div>
+            <div class="doc-tags"><span class="pill orange"><i class="live"></i>解析中 78%</span><span class="pill gray">页眉页脚剔除</span></div>
+          </div>
+          <div class="doc-act">
+            <button class="icon-btn"><svg class="i sm"><use href="#i-refresh"/></svg></button>
+            <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="doc-card">
+          <div class="doc-ico"><svg class="i sm" style="width:14px;height:14px"><use href="#i-file"/></svg><span>PDF</span></div>
+          <div class="doc-main">
+            <div class="doc-title">64路厚膜混合集成开关模块的研制</div>
+            <div class="doc-sub"><span>15 页</span><i class="sep"></i><span>1.2 万字</span><i class="sep"></i><span>3 章</span><i class="sep"></i><span>204 片段</span><i class="sep"></i><span>12-23</span></div>
+            <div class="doc-tags"><span class="pill jade">已解析</span><span class="pill gray">中文学位论文</span></div>
+          </div>
+          <div class="doc-act">
+            <button class="icon-btn"><svg class="i sm"><use href="#i-text"/></svg></button>
+            <button class="icon-btn"><svg class="i sm"><use href="#i-compare"/></svg></button>
+            <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+            <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <svg class="i sm" style="color:var(--jade)"><use href="#i-book"/></svg>
+          <div class="t">章节结构</div>
+          <span class="pill jade">12 章</span>
+        </div>
+        <div class="panel-body">
+          <div style="font-size:11.5px;color:var(--ink-3);line-height:1.6;margin-bottom:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">中北大学开设沙滩排球选项课的可行性研究</div>
+          <div class="chap-tools">
+            <button class="btn sm"><svg class="i sm"><use href="#i-spark"/></svg> 生成全文总结</button>
+            <button class="btn sm ghost"><svg class="i sm"><use href="#i-download"/></svg></button>
+          </div>
+          <div class="chap"><span class="no">01</span><span class="nm">绪论</span><span class="pg">p.1</span></div>
+          <div class="chap"><span class="no">02</span><span class="nm">相关技术与研究现状</span><span class="pg">p.6</span></div>
+          <div class="chap on">
+            <span class="no">03</span><span class="nm">系统需求分析与总体设计</span><span class="pg">p.11</span>
+            <div class="sum">本章提出前后端分离的四层架构，明确「解析—检索—生成—展示」链路；<b>但 3.2 节仍沿用旧的三层表述</b>，是全篇唯一存在层级冲突的章节。</div>
+          </div>
+          <div class="chap"><span class="no">04</span><span class="nm">系统详细设计与实现</span><span class="pg">p.20</span></div>
+          <div class="chap"><span class="no">05</span><span class="nm">实验设计与结果分析</span><span class="pg">p.32</span></div>
+          <div class="chap"><span class="no">06</span><span class="nm">系统测试与评估</span><span class="pg">p.41</span></div>
+          <div class="chap"><span class="no">07</span><span class="nm">总结与展望</span><span class="pg">p.49</span></div>
+          <div class="chap"><span class="no">08</span><span class="nm">参考文献</span><span class="pg">p.53</span></div>
+          <div class="chap" style="justify-content:center;color:var(--jade);font-size:11.5px;grid-template-columns:1fr"><span class="nm" style="text-align:center;color:var(--jade)">展开其余 4 章 ⌄</span></div>
+
+          <div class="sum-card">
+            <div class="lbl">本章一句话摘要</div>
+            <p>第 3 章给出<b>四层架构</b>与五步主链路，是全篇设计的骨架；<b>3.2 节的模块归属与 3.1 冲突两处</b>，建议答辩前统一表述。</p>
+            <div class="sum-foot">
+              <button class="btn sm"><svg class="i sm"><use href="#i-copy"/></svg> 复制</button>
+              <button class="btn sm"><svg class="i sm"><use href="#i-download"/></svg> 导出本章</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 视图：跨文档对比 ================= -->
+  <section class="view" id="v-compare">
+    <div class="page-head">
+      <div>
+        <span class="eyebrow">Cross Document · 差异对照</span>
+        <h1 class="page-title">跨文档对比</h1>
+        <p class="page-sub">选择 2–4 篇文档，按统一维度对齐方法、数据与结论；差异处会标注双方原文出处。</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn"><svg class="i"><use href="#i-refresh"/></svg> 换一组维度</button>
+        <button class="btn primary" data-export="compare"><svg class="i"><use href="#i-download"/></svg> 导出对比报告</button>
+      </div>
+    </div>
+
+    <div class="cmp-picker">
+      <div class="pick on"><span class="cb"><svg><use href="#i-check"/></svg></span> 中北大学开设沙滩排球选项课的可行性研究 <span class="pg">62p</span></div>
+      <div class="pick on"><span class="cb"><svg><use href="#i-check"/></svg></span> 传染病模型的稳定性分析 <span class="pg">48p</span></div>
+      <div class="pick"><span class="cb"><svg><use href="#i-check"/></svg></span> 化工仿真系统的研究与开发 <span class="pg">34p</span></div>
+      <div class="pick add"><svg class="i sm"><use href="#i-plus"/></svg> 添加文档</div>
+      <span style="margin-left:auto;font-size:11px;color:var(--ink-4)">已选 2 篇 · 对比维度 6 项</span>
+    </div>
+
+    <div class="cmp-grid">
+      <div>
+        <div class="card" style="overflow:hidden;margin-bottom:20px">
+          <table class="cmp-table">
+            <thead>
+              <tr>
+                <th style="width:132px">对比维度</th>
+                <th>中北大学开设沙滩排球选项课的可行性研究</th>
+                <th>传染病模型的稳定性分析</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th>研究问题</th><td>面向个人毕设文档的问答与原文溯源</td><td class="hi">长文档切分粒度对检索精度的影响</td></tr>
+              <tr><th>核心方法</th><td>四层架构 + BM25/向量混合检索 + 重排</td><td class="hi">层次化切分 + 递归摘要索引</td></tr>
+              <tr><th>数据集</th><td>自建 120 篇本科毕设文档</td><td>LongBench + 自建 500 篇</td></tr>
+              <tr><th>评价指标</th><td>答案准确率、引用定位准确率</td><td class="hi">Recall@5、MRR</td></tr>
+              <tr><th>主要结论</th><td>强制引用使幻觉率降至 <span class="hi">3.1%</span></td><td>层次切分使 Recall@5 提升 <span class="hi">8.4 pt</span></td></tr>
+              <tr><th>局限</th><td>样本仅 120 篇，未覆盖跨语言场景</td><td class="hi">未评估生成端幻觉</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+          <span class="eyebrow" style="letter-spacing:.16em">Conflict &amp; Gap</span>
+          <span style="flex:1;height:1px;background:var(--line)"></span>
+          <span style="font-size:11px;color:var(--ink-4)">3 处差异 · 均附原文</span>
+        </div>
+
+        <div class="diff">
+          <div class="diff-top"><span class="pill orange">方法差异</span><b>两篇都在做切分，但目标不同</b></div>
+          <p>你的方案把切分放在解析层，服务于「段落级溯源」；对方用层次化切分是为了「控制上下文长度」。同一动作、不同目的，答辩时需说明取舍。</p>
+          <div class="srcs"><span class="cite">1</span><span class="cite">5</span><span style="font-size:10.5px;color:var(--ink-4);margin-left:2px">主文档 p.14 · 对方 p.9</span></div>
+        </div>
+        <div class="diff">
+          <div class="diff-top"><span class="pill gray">指标口径</span><b>准确率与召回率不可直接比较</b></div>
+          <p>你报告「答案准确率 91.2%」，对方报告「Recall@5 87.6%」。前者含生成环节，后者只到检索，<span class="hi">无法横向比较</span>，建议补一组 Recall@5 对齐。</p>
+          <div class="srcs"><span class="cite">6</span><span class="cite">7</span><span style="font-size:10.5px;color:var(--ink-4);margin-left:2px">主文档 p.34 · 对方 p.21</span></div>
+        </div>
+        <div class="diff">
+          <div class="diff-top"><span class="pill jade">可复用</span><b>对方的递归摘要索引可直接补你的第四章</b></div>
+          <p>对方第 4.2 节的递归摘要结构，与你 4.3 节的章节总结模块目标一致，可作为实现参考并在参考文献中补充引用。</p>
+          <div class="srcs"><span class="cite">3</span><span class="cite">8</span><span style="font-size:10.5px;color:var(--ink-4);margin-left:2px">对方 p.15 · 主文档 p.26</span></div>
+        </div>
+      </div>
+
+      <div style="display:grid;gap:14px">
+        <div class="card" style="padding:15px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+            <svg class="i sm" style="color:var(--orange)"><use href="#i-spark"/></svg>
+            <div style="font-family:var(--serif);font-size:13px;font-weight:600;letter-spacing:.05em;color:var(--jade-d)">对比结论</div>
+          </div>
+          <p style="margin:0 0 10px;font-size:12.3px;line-height:1.85;color:var(--ink-2)">
+            两篇工作呈<strong style="color:var(--jade-d)">互补关系</strong>而非竞争：你解决「答案能否被追溯」，对方解决「长文能否被检索到」。<br>
+            建议在第二章末尾补一段对比，直接引用双方指标并说明口径差异。
+          </p>
+          <div class="srcs" style="display:flex;gap:6px"><span class="cite">2</span><span class="cite">5</span><span class="cite">7</span></div>
+          <div class="divider"></div>
+          <div style="display:flex;gap:6px">
+            <button class="btn sm primary" style="flex:1;justify-content:center"><svg class="i sm"><use href="#i-copy"/></svg> 插入到第二章</button>
+            <button class="btn sm"><svg class="i sm"><use href="#i-download"/></svg></button>
+          </div>
+        </div>
+
+        <div class="card" style="padding:15px">
+          <div style="font-family:var(--serif);font-size:13px;font-weight:600;letter-spacing:.05em;color:var(--jade-d);margin-bottom:12px">维度对齐度</div>
+          <div class="bars">
+            <div class="bar-row"><span>方法重合</span><span class="track"><i style="width:62%"></i></span><span class="v">62%</span></div>
+            <div class="bar-row"><span>术语一致</span><span class="track"><i style="width:78%"></i></span><span class="v">78%</span></div>
+            <div class="bar-row"><span>指标可比</span><span class="track"><i style="width:41%"></i></span><span class="v">41%</span></div>
+            <div class="bar-row"><span>结论互证</span><span class="track"><i style="width:55%"></i></span><span class="v">55%</span></div>
+          </div>
+          <div class="cmp-hint" style="margin-top:12px;padding:0">
+            <svg class="i sm"><use href="#i-shield"/></svg> 对齐度由片段级语义相似度计算，仅供参考
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 视图：问答历史 ================= -->
+  <section class="view" id="v-history">
+    <div class="page-head">
+      <div>
+        <span class="eyebrow">History · 可回溯的问答</span>
+        <h1 class="page-title">问答历史</h1>
+        <p class="page-sub">24 条会话 · 全部保留引用关系，支持检索、置顶、批量导出（格式兼容 DeepSeek 网页版）。</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn"><svg class="i"><use href="#i-filter"/></svg> 筛选</button>
+        <button class="btn primary" data-export="all"><svg class="i"><use href="#i-download"/></svg> 导出记录</button>
+      </div>
+    </div>
+
+    <div class="hist-toolbar">
+      <div class="search"><svg class="i sm"><use href="#i-search"/></svg><input placeholder="搜索提问内容、文档名或答案关键词"></div>
+      <button class="chip-filter on">全部时间</button>
+      <button class="chip-filter">今天</button>
+      <button class="chip-filter">近 7 天</button>
+      <button class="chip-filter">近 30 天</button>
+      <span style="width:1px;height:16px;background:var(--line);margin:0 3px"></span>
+      <button class="chip-filter"><svg class="i sm" style="width:13px;height:13px"><use href="#i-file"/></svg> 按文档筛选</button>
+      <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+        <span style="font-size:11px;color:var(--ink-4)">共 24 条</span>
+        <button class="btn sm">批量选择</button>
+      </div>
+    </div>
+
+    <div class="selbar">
+      <span>已选择 <span class="n">2</span> 条会话</span>
+      <span class="sp"></span>
+      <button><svg class="i sm" style="width:13px;height:13px"><use href="#i-download"/></svg> 导出所选</button>
+      <button><svg class="i sm" style="width:13px;height:13px"><use href="#i-pin"/></svg> 置顶</button>
+      <button><svg class="i sm" style="width:13px;height:13px"><use href="#i-trash"/></svg> 删除</button>
+      <button>取消</button>
+    </div>
+
+    <div class="group-label">置顶 <span class="c">1</span></div>
+    <div class="hrow">
+      <span class="cbx"></span>
+      <div class="hrow-main">
+        <div class="hrow-t"><svg class="i sm pin" style="width:13px;height:13px"><use href="#i-pin"/></svg><span>第三章架构与用例一致性核查</span><span class="pill orange">2 处矛盾</span></div>
+        <div class="hrow-m"><span class="dchip">中北大学开设沙滩排球选项课的可行性研究</span><span>12 条消息</span><span>·</span><span>4 段引用</span></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="hrow-time">10:42</span>
+        <div class="hrow-act">
+          <button class="icon-btn" title="导出"><svg class="i sm"><use href="#i-download"/></svg></button>
+          <button class="icon-btn" title="重命名"><svg class="i sm"><use href="#i-edit"/></svg></button>
+          <button class="icon-btn del" title="删除"><svg class="i sm"><use href="#i-trash"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="group-label">今天 <span class="c">3</span></div>
+    <div class="hrow sel">
+      <span class="cbx"><svg><use href="#i-check"/></svg></span>
+      <div class="hrow-main">
+        <div class="hrow-t"><span>与《传染病模型的稳定性分析》的方法差异在哪里</span><span class="pill jade">已对比</span></div>
+        <div class="hrow-m"><span class="dchip">传染病模型的稳定性分析</span><span>6 条消息</span><span>·</span><span>3 段引用</span></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="hrow-time">09:18</span>
+        <div class="hrow-act">
+          <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+          <button class="icon-btn"><svg class="i sm"><use href="#i-edit"/></svg></button>
+          <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="hrow sel">
+      <span class="cbx"><svg><use href="#i-check"/></svg></span>
+      <div class="hrow-main">
+        <div class="hrow-t"><span>第五章实验数据能否支撑结论</span></div>
+        <div class="hrow-m"><span class="dchip">基于DSP_GPS_GSM_GIS的移动目标定位与监控系统设计研究</span><span class="dchip">化工仿真系统的研究与开发</span><span>8 条消息</span></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="hrow-time">08:56</span>
+        <div class="hrow-act">
+          <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+          <button class="icon-btn"><svg class="i sm"><use href="#i-edit"/></svg></button>
+          <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="hrow">
+      <span class="cbx"></span>
+      <div class="hrow-main">
+        <div class="hrow-t"><span>第五章的实验数据能否支撑「幻觉率下降」的结论</span></div>
+        <div class="hrow-m"><span class="dchip">中北大学开设沙滩排球选项课的可行性研究</span><span>4 条消息</span><span>·</span><span>5 段引用</span></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="hrow-time">08:12</span>
+        <div class="hrow-act">
+          <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+          <button class="icon-btn"><svg class="i sm"><use href="#i-edit"/></svg></button>
+          <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="group-label">近 7 天 <span class="c">8</span></div>
+    <div class="hrow">
+      <span class="cbx"></span>
+      <div class="hrow-main">
+        <div class="hrow-t"><span>系统功能模块怎么划分才不会被说「太像课设」</span></div>
+        <div class="hrow-m"><span class="dchip">中北大学开设沙滩排球选项课的可行性研究</span><span>14 条消息</span></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="hrow-time">12-24</span>
+        <div class="hrow-act">
+          <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+          <button class="icon-btn"><svg class="i sm"><use href="#i-edit"/></svg></button>
+          <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="hrow">
+      <span class="cbx"></span>
+      <div class="hrow-main">
+        <div class="hrow-t"><span>摘要与结论对同一指标的表述不一致</span><span class="pill orange">待处理</span></div>
+        <div class="hrow-m"><span class="dchip">中北大学开设沙滩排球选项课的可行性研究</span><span>2 条消息</span><span>·</span><span>2 段引用</span></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="hrow-time">12-23</span>
+        <div class="hrow-act">
+          <button class="icon-btn"><svg class="i sm"><use href="#i-download"/></svg></button>
+          <button class="icon-btn"><svg class="i sm"><use href="#i-edit"/></svg></button>
+          <button class="icon-btn del"><svg class="i sm"><use href="#i-trash"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 视图：设计规范 ================= -->
+  <section class="view" id="v-design">
+    <div class="page-head">
+      <div>
+        <span class="eyebrow">Design System · 视觉规范</span>
+        <h1 class="page-title">设计规范与页面索引</h1>
+        <p class="page-sub">主色取自「青绿 #215A59 / 凌霄 #ED723F」，米白纸底承接毕设文档的阅读场景。</p>
+      </div>
+    </div>
+
+    <div class="sw-grid">
+      <div class="sw-card"><div class="sw-color" style="background:#215A59;color:#fff">#215A59</div><div class="sw-meta"><b>青绿 · 主色</b><span>侧栏 / 主按钮 / 强调</span></div></div>
+      <div class="sw-card"><div class="sw-color" style="background:#173F3E;color:#fff">#173F3E</div><div class="sw-meta"><b>深青 · 墨</b><span>标题 / 深色面板</span></div></div>
+      <div class="sw-card"><div class="sw-color" style="background:#ED723F;color:#fff">#ED723F</div><div class="sw-meta"><b>凌霄 · 强调</b><span>引用 / 冲突 / 待办</span></div></div>
+      <div class="sw-card"><div class="sw-color" style="background:#FAF8F2;color:#7E8D89">#FAF8F2</div><div class="sw-meta"><b>宣纸 · 底色</b><span>页面 / 阅读区</span></div></div>
+      <div class="sw-card"><div class="sw-color" style="background:#18211F;color:#fff">#18211F</div><div class="sw-meta"><b>正文墨色</b><span>正文 / 表格</span></div></div>
+      <div class="sw-card"><div class="sw-color" style="background:#B99A63;color:#fff">#B99A63</div><div class="sw-meta"><b>鎏金 · 点缀</b><span>标签 / 分割线</span></div></div>
+    </div>
+
+    <div class="card" style="padding:6px 18px 10px;margin:16px 0">
+      <div class="type-row"><span class="lb">标题 / 42</span><span style="font-family:var(--serif);font-size:34px;letter-spacing:.02em;color:var(--jade-dd)">把整本毕设交给文溯</span></div>
+      <div class="type-row"><span class="lb">页面题 / 27</span><span style="font-family:var(--serif);font-size:24px;color:var(--jade-dd)">文档库 · 问答历史</span></div>
+      <div class="type-row"><span class="lb">小标题 / 17</span><span style="font-family:var(--serif);font-size:17px;color:var(--jade-dd)">一、逐项比对结果</span></div>
+      <div class="type-row"><span class="lb">正文 / 14.6</span><span style="font-size:14px">文溯给出答案的同时标注它来自第几页、第几段。</span></div>
+      <div class="type-row" style="border-bottom:0"><span class="lb">注释 / 11</span><span style="font-size:11px;color:var(--ink-4);letter-spacing:.06em">已定位 PDF 第 12 页 · 相关度 0.94</span></div>
+    </div>
+
+    <div class="card" style="padding:6px 18px 10px;margin-bottom:16px">
+      <div class="comp-row">
+        <button class="btn primary">主要操作</button>
+        <button class="btn">次要操作</button>
+        <button class="btn ghost">幽灵按钮</button>
+        <button class="btn sm">小号按钮</button>
+      </div>
+      <div class="comp-row">
+        <span class="pill jade">已解析</span>
+        <span class="pill orange"><i class="live"></i>解析中 78%</span>
+        <span class="pill gray">对比文献</span>
+        <span class="pill red">解析失败</span>
+      </div>
+      <div class="comp-row" style="border-bottom:0">
+        <span class="cite on">1</span><span class="cite">2</span><span class="cite">3</span>
+        <span style="font-size:11.5px;color:var(--ink-3);margin-left:8px">行内引用：点击后右侧面板定位原文段落</span>
+      </div>
+    </div>
+
+    <div class="group-label" style="margin-top:0">页面索引 <span class="c">6 个视图</span></div>
+    <div class="nav-cards">
+      <div class="nav-card" data-route="home"><span class="no">01</span><div><b>新建问答</b><span>欢迎语、大输入框、快捷入口、最近解析</span></div></div>
+      <div class="nav-card" data-route="chat"><span class="no">02</span><div><b>问答与溯源</b><span>思考过程、答案、行内引用、右侧原文面板</span></div></div>
+      <div class="nav-card" data-route="library"><span class="no">03</span><div><b>文档库</b><span>批量上传、解析进度、章节树与自动摘要</span></div></div>
+      <div class="nav-card" data-route="compare"><span class="no">04</span><div><b>跨文档对比</b><span>维度对齐表、差异卡片、对齐度可视化</span></div></div>
+      <div class="nav-card" data-route="history"><span class="no">05</span><div><b>问答历史</b><span>分组列表、批量选择、导出设置弹窗</span></div></div>
+      <div class="nav-card" data-export="all"><span class="no">06</span><div><b>导出面板</b><span>Markdown / JSON 数据包 / PDF 三种格式</span></div></div>
+    </div>
+  </section>
+</div>
+</div>
+
+<!-- ===================== 导出弹窗 ===================== -->
+<div class="overlay" id="exportOverlay">
+  <div class="modal">
+    <div class="m-head">
+      <div>
+        <h3>导出问答记录</h3>
+        <p>导出的 JSON 数据包与 DeepSeek 网页版导出结构一致，可直接导入或用于归档。</p>
+      </div>
+      <button class="icon-btn" style="margin-left:auto" data-close><svg class="i"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="m-body">
+      <div>
+        <div class="f-label">导出格式</div>
+        <div class="fmt-grid">
+          <button class="fmt on">
+            <div class="fi2"><svg class="i sm"><use href="#i-file"/></svg></div>
+            <b>JSON 数据包</b><span>兼容 DeepSeek v3 结构，含完整思考链</span>
+          </button>
+          <button class="fmt">
+            <div class="fi2"><svg class="i sm"><use href="#i-text"/></svg></div>
+            <b>Markdown</b><span>带引用锚点的 .md，适合放进论文附录</span>
+          </button>
+          <button class="fmt">
+            <div class="fi2"><svg class="i sm"><use href="#i-download"/></svg></div>
+            <b>PDF 报告</b><span>含原文截图与页码，可直接打印存档</span>
+          </button>
+        </div>
+
+        <div class="f-label">导出范围</div>
+        <div class="opt-list">
+          <div class="opt on"><span class="cbx"><svg><use href="#i-check"/></svg></span> 当前会话 · 第三章架构与用例一致性核查 <span class="hint">12 条消息</span></div>
+          <div class="opt"><span class="cbx"><svg><use href="#i-check"/></svg></span> 已勾选的 2 条会话 <span class="hint">18 条消息</span></div>
+          <div class="opt"><span class="cbx"><svg><use href="#i-check"/></svg></span> 全部 24 条会话 <span class="hint">约 4.2 MB</span></div>
+        </div>
+
+        <div class="f-label">包含内容</div>
+        <div class="opt-list">
+          <div class="opt on"><span class="cbx"><svg><use href="#i-check"/></svg></span> 思考与检索过程</div>
+          <div class="opt on"><span class="cbx"><svg><use href="#i-check"/></svg></span> 引用原文片段与页码 <span class="hint">推荐</span></div>
+          <div class="opt on"><span class="cbx"><svg><use href="#i-check"/></svg></span> 关联文档清单</div>
+          <div class="opt"><span class="cbx"><svg><use href="#i-check"/></svg></span> token 用量与耗时统计</div>
+        </div>
+      </div>
+
+      <div class="m-preview">
+        <div class="ph">导出目录预览</div>
+        <div class="tree">
+          <div class="d">wensu_export_2026-12-25/</div>
+          <div>├─ <span class="idx">manifest.json</span> <span class="c">{v:3}</span></div>
+          <div>├─ <span class="idx">user.json</span></div>
+          <div>├─ <span class="idx">chat_session_index.json</span></div>
+          <div>└─ <span class="d">chat_sessions/</span></div>
+          <div>&nbsp;&nbsp;&nbsp;├─ <span class="f">1e1c82d5….json</span></div>
+          <div>&nbsp;&nbsp;&nbsp;│&nbsp;&nbsp;<span class="c">12 条 · 思考链</span></div>
+          <div>&nbsp;&nbsp;&nbsp;│&nbsp;&nbsp;<span class="c">4 处引用</span></div>
+          <div>&nbsp;&nbsp;&nbsp;└─ <span class="f">60353fec….json</span></div>
+          <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="c">2 条 · 无引用</span></div>
+        </div>
+        <div style="border-top:1px solid rgba(255,255,255,.12);margin:12px 0 10px"></div>
+        <div style="font-size:10.5px;color:rgba(220,232,230,.55);line-height:1.8">
+          文件名：<span style="color:#EAD9AE;font-family:var(--mono);font-size:10px">wensu_export_2026-12-25.zip</span><br>
+          预计大小 4.2 MB · 24 条会话
+        </div>
+      </div>
+    </div>
+    <div class="m-foot">
+      <div class="note"><svg class="i sm"><use href="#i-shield"/></svg> 导出内容仅包含你上传的文档与问答，不含其他用户数据</div>
+      <button class="btn" data-close>取消</button>
+      <button class="btn primary" data-toast="已开始导出，完成后会在此处下载"><svg class="i"><use href="#i-download"/></svg> 导出</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><svg class="i sm"><use href="#i-check"/></svg><span></span></div>
+<script>
+(function(){
+  var routes = {
+    home:    {id:'v-home',    title:'新建问答', nav:null},
+    chat:    {id:'v-chat',    title:'第三章架构与用例一致性核查', nav:null},
+    library: {id:'v-library', title:'文档库', nav:'library'},
+    compare: {id:'v-compare', title:'跨文档对比', nav:'compare'},
+    history: {id:'v-history', title:'问答历史', nav:'history'},
+    design:  {id:'v-design',  title:'设计规范', nav:null}
+  };
+  function currentRoute(){
+    var h = (location.hash||'').replace('#/','');
+    return routes[h] ? h : 'home';
+  }
+  function go(route){
+    if(!routes[route]) route = 'home';
+    if(location.hash === '#/'+route){ apply(route); return; }
+    location.hash = '#/'+route;
+  }
+  function apply(route){
+    Object.keys(routes).forEach(function(k){
+      var el = document.getElementById(routes[k].id);
+      if(el) el.classList.toggle('active', k===route);
+    });
+    document.querySelectorAll('[data-nav]').forEach(function(a){
+      a.classList.toggle('on', a.getAttribute('data-nav')===route);
+    });
+    document.getElementById('tbTitle').textContent = routes[route].title;
+    document.querySelectorAll('.view.active').forEach(function(v){ v.scrollTop = 0; });
+  }
+  window.addEventListener('hashchange', function(){ apply(currentRoute()); });
+
+  // 全局点击委托：路由 / 弹窗 / 提示
+  document.addEventListener('click', function(e){
+    var t = e.target.closest('[data-route]');
+    if(t){ e.preventDefault(); go(t.getAttribute('data-route')); return; }
+
+    var ex = e.target.closest('[data-export]');
+    if(ex){ e.preventDefault(); openExport(ex.getAttribute('data-export')); return; }
+
+    var p = e.target.closest('[data-panel]');
+    if(p){
+      var panel = document.getElementById('sourcePanel');
+      if(p.getAttribute('data-panel')==='close' || (panel && !panel.classList.contains('hide'))){
+        if(p.getAttribute('data-panel')==='toggle' && panel.classList.contains('hide')){
+          panel.classList.remove('hide');
+        } else if(p.getAttribute('data-panel')==='close'){
+          panel.classList.add('hide');
+        } else {
+          panel.classList.add('hide');
+        }
+      } else if(panel){ panel.classList.remove('hide'); }
+      return;
+    }
+
+    if(e.target.closest('[data-close]')){ closeExport(); return; }
+    if(e.target === document.getElementById('exportOverlay')){ closeExport(); return; }
+
+    var th = e.target.closest('[data-think]');
+    if(th){ th.parentNode.classList.toggle('open'); return; }
+
+    var toastBtn = e.target.closest('[data-toast]');
+    if(toastBtn){ showToast(toastBtn.getAttribute('data-toast')); return; }
+
+    // 行内引用 → 激活右侧原文
+    var cite = e.target.closest('[data-cite]');
+    if(cite){ activateCite(cite.getAttribute('data-cite')); return; }
+    var src = e.target.closest('[data-src]');
+    if(src){ activateCite(src.getAttribute('data-src')); return; }
+
+    // 导出格式
+    var fmt = e.target.closest('.fmt');
+    if(fmt){ document.querySelectorAll('.fmt').forEach(function(f){f.classList.remove('on')}); fmt.classList.add('on'); return; }
+
+    // 选项（导出范围/包含内容）
+    var opt = e.target.closest('.opt');
+    if(opt){
+      var group = opt.parentNode;
+      if(group.querySelectorAll('.opt').length===3){
+        group.querySelectorAll('.opt').forEach(function(o){o.classList.remove('on')});
+      }
+      opt.classList.toggle('on');
+      return;
+    }
+
+    // 对比文档选择
+    var pick = e.target.closest('.pick');
+    if(pick && !pick.classList.contains('add')){ pick.classList.toggle('on'); return; }
+    if(pick){ go('library'); return; }
+
+    // 分段控件
+    var seg = e.target.closest('.seg button');
+    if(seg){ seg.parentNode.querySelectorAll('button').forEach(function(b){b.classList.remove('on')}); seg.classList.add('on'); return; }
+    var chip = e.target.closest('.chip-filter');
+    if(chip){ chip.classList.toggle('on'); return; }
+
+    // 历史行选择
+    var row = e.target.closest('.hrow');
+    if(row){
+      if(e.target.closest('.icon-btn')) return;
+      row.classList.toggle('sel');
+      var bar = document.querySelector('.selbar');
+      var n = document.querySelectorAll('.hrow.sel').length;
+      if(bar){ bar.style.display = n? 'flex':'none'; bar.querySelector('.n').textContent = n; }
+      return;
+    }
+
+    // 章节
+    var chap = e.target.closest('.chap');
+    if(chap){
+      chap.parentNode.querySelectorAll('.chap').forEach(function(c){c.classList.remove('on')});
+      chap.classList.add('on');
+      return;
+    }
+
+    // 文档卡
+    var doc = e.target.closest('.doc-card');
+    if(doc && !e.target.closest('.icon-btn')){
+      doc.parentNode.querySelectorAll('.doc-card').forEach(function(d){d.classList.remove('on')});
+      doc.classList.add('on');
+      return;
+    }
+
+    // 侧栏会话
+    var item = e.target.closest('.chat-item');
+    if(item){ document.querySelectorAll('.chat-item').forEach(function(i){i.classList.remove('on')}); item.classList.add('on'); go('chat'); return; }
+  });
+
+  function activateCite(n){
+    document.querySelectorAll('.cite').forEach(function(c){ c.classList.toggle('on', c.getAttribute('data-cite')===n); });
+    var panel = document.getElementById('sourcePanel');
+    if(panel){
+      panel.classList.remove('hide');
+      var target = panel.querySelector('.src[data-src="'+n+'"]');
+      if(target){
+        panel.querySelectorAll('.src').forEach(function(s){ s.classList.remove('on'); });
+        target.classList.add('on');
+        target.scrollIntoView({block:'nearest', behavior:'smooth'});
+      }
+    }
+  }
+
+  function openExport(scope){
+    document.getElementById('exportOverlay').classList.add('show');
+  }
+  function closeExport(){
+    document.getElementById('exportOverlay').classList.remove('show');
+  }
+  document.addEventListener('keydown', function(e){
+    if(e.key==='Escape') closeExport();
+    if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){ e.preventDefault(); go('home'); }
+  });
+
+  var toastTimer;
+  function showToast(msg){
+    var el = document.getElementById('toast');
+    el.querySelector('span').textContent = msg;
+    el.classList.add('show');
+    closeExport();
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 2400);
+  }
+
+  // 输入框高度自适应
+  document.querySelectorAll('.composer textarea').forEach(function(ta){
+    ta.addEventListener('input', function(){
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+    });
+  });
+
+  // 上传进度：轻微呼吸动画，让设计稿看起来是活的
+  var ups = document.querySelectorAll('.up .track i');
+  var tick = 0;
+  setInterval(function(){
+    tick++;
+    ups.forEach(function(bar, i){
+      if(i===0){ var w = 78 + Math.sin(tick/3)*2.5; bar.style.width = w.toFixed(1)+'%'; }
+    });
+  }, 900);
+
+  // 初始路由
+  if(!location.hash) location.hash = '#/home';
+  apply(currentRoute());
+  if(/[?&]export=1/.test(location.search)) openExport('current');
+})();
+</script>
+</body>
+</html>
