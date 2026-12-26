@@ -39,3 +39,5 @@ tenacity==9.0.0
 # ChromaDB / Streamlit 的传递运行时依赖；锁定 numpy 1.x 以兼容 chromadb 0.5.5
 numpy==1.26.4
 pandas==2.2.3
+# PDF 导出依赖（M-005/M-006：修复运行环境缺失导致的 PDF 500）
+reportlab==5.1.0

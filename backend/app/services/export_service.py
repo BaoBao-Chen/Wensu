@@ -2,7 +2,7 @@
 
 - Markdown / JSON 为纯文本落盘；
 - PDF 使用 reportlab 排版，内嵌 Windows 自带中文字体（微软雅黑 msyh.ttc，
-  回退宋体 simsun.ttc），中文不依赖系统临时字体，不出现方块乱码；
+  回退宋体 simsun.ttc，再回退内置 CID 字体 STSong-Light），中文不出现方块乱码；
 - 会话历史打包用标准库 ``zipfile`` 生成 ZIP（manifest.json / user.json /
   chat_session_index.json / chat_sessions/*），路径全部相对、无绝对路径；
 - 返回 ``(bytes, filename, media_type)``，文件名带时间戳，由路由补
@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import get_settings
 from app.db import session
-from app.models.export import ExportRequest
+from app.models.export import ExportInclude, ExportRequest
 from app.utils.logger import logger
 
 VALID_FORMATS = {"md", "json", "pdf"}
@@ -76,6 +76,50 @@ def _citation_line(c: Dict[str, Any]) -> str:
     score = c.get("score")
     score_bit = f" · 相似度 {float(score):.2f}" if score is not None else ""
     return f"{_citation_meta(c)}{score_bit} · 片段：{snippet}"
+
+
+# 检索过程（retrieval）已知字段 → 中文标签；未知字段按原 key 原样落盘
+_RETRIEVAL_LABELS: Dict[str, str] = {
+    "candidates": "召回候选数",
+    "rerank_model": "重排模型",
+    "rerank_degraded": "重排降级",
+    "rerank_reason": "降级原因",
+    "rerank_latency_ms": "重排耗时(ms)",
+    "recall_latency_ms": "检索耗时(ms)",
+    "intent_latency_ms": "意图识别耗时(ms)",
+}
+
+# 答案校验与无依据声明（verification）已知字段 → 中文标签
+_VERIFICATION_LABELS: Dict[str, str] = {
+    "passed": "校验通过",
+    "citation_indices": "支撑引用序号",
+    "invalid_indices": "无效引用序号",
+    "stripped_citations": "剥离引用数",
+    "support_score": "支撑度",
+    "supported_claim_ratio": "陈述支撑率",
+    "unsupported_claims": "无依据断言",
+    "unsupported_sentences": "无依据语句",
+    "refused_by": "拒答来源",
+    "notes": "备注",
+}
+
+
+def _render_kv_items(
+    data: Dict[str, Any], labels: Dict[str, str]
+) -> List[Tuple[str, str]]:
+    """把检索 / 校验元数据展平为 (中文标签, 文本) 条目；空值不落盘。"""
+    items: List[Tuple[str, str]] = []
+    for key, value in (data or {}).items():
+        if value is None:
+            continue
+        if isinstance(value, (list, dict)):
+            text = json.dumps(value, ensure_ascii=False)
+        else:
+            text = str(value)
+        if text in ("", "[]", "{}"):
+            continue
+        items.append((labels.get(key, key), text))
+    return items
 
 
 def _safe_base(title: Optional[str], kind: str) -> str:
@@ -230,8 +274,8 @@ def _build_json(payload: ExportRequest) -> bytes:
 
 
 def _register_cjk_font() -> str:
-    """注册内嵌中文字体，返回字体名；字体文件都缺失时返回内置字体名。"""
-    global _FONT_REGISTERED
+    """注册内嵌中文字体，返回字体名；字体文件都缺失时回退 CID 字体。"""
+    global _FONT_REGISTERED, _FONT_NAME
     if _FONT_REGISTERED:
         return _FONT_NAME
 
@@ -247,8 +291,28 @@ def _register_cjk_font() -> str:
                 return _FONT_NAME
             except Exception as exc:  # 该字体注册失败，尝试下一个
                 logger.warning(f"中文字体注册失败 {path}: {exc}")
+
+    # 回退：reportlab 内置 CID 中文字体（无需随包分发字体文件）
+    try:
+        from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+        _FONT_NAME = "STSong-Light"
+        _FONT_REGISTERED = True
+        logger.info("导出 PDF 回退内置 CID 中文字体 STSong-Light")
+        return _FONT_NAME
+    except Exception as exc:
+        logger.warning(f"CID 中文字体回退失败: {exc}")
     logger.warning("未找到可用中文字体，PDF 中文可能降级")
     return "Helvetica"
+
+
+def _require_pdf_backend() -> None:
+    """PDF 依赖探测：reportlab 缺失时抛 501（路由层映射为明确提示，而非裸 500）。"""
+    try:
+        import reportlab  # noqa: F401
+    except ImportError as exc:
+        raise ExportDataError("PDF 导出依赖缺失：reportlab 未安装", status=501) from exc
 
 
 def _xml_escape(text: str) -> str:
@@ -262,6 +326,8 @@ def _xml_escape(text: str) -> str:
 
 def _build_pdf(payload: ExportRequest) -> bytes:
     from io import BytesIO
+
+    _require_pdf_backend()
 
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -392,11 +458,23 @@ def _blocks_to_md(title: str, meta: List[Tuple[str, str]], blocks: List[Dict[str
             for i, c in enumerate(b.get("items", []), 1):
                 lines.append(f"{i}. {_citation_line(c)}")
             lines.append("")
+        elif btype == "retrieval":
+            lines += ["## 检索过程", ""]
+            for label, text in _render_kv_items(b.get("data") or {}, _RETRIEVAL_LABELS):
+                lines.append(f"- {label}: {text}")
+            lines.append("")
+        elif btype == "verification":
+            lines += ["## 答案校验与无依据声明", ""]
+            for label, text in _render_kv_items(b.get("data") or {}, _VERIFICATION_LABELS):
+                lines.append(f"- {label}: {text}")
+            lines.append("")
     return "\n".join(lines).encode("utf-8")
 
 
 def _blocks_to_pdf(title: str, meta: List[Tuple[str, str]], blocks: List[Dict[str, Any]]) -> bytes:
     from io import BytesIO
+
+    _require_pdf_backend()
 
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -457,6 +535,14 @@ def _blocks_to_pdf(title: str, meta: List[Tuple[str, str]], blocks: List[Dict[st
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                 ]))
                 story.append(table)
+        elif btype in ("retrieval", "verification"):
+            label_map = _RETRIEVAL_LABELS if btype == "retrieval" else _VERIFICATION_LABELS
+            head = "检索过程" if btype == "retrieval" else "答案校验与无依据声明"
+            story.append(Paragraph(_xml_escape(head), head_style))
+            for label, text in _render_kv_items(b.get("data") or {}, label_map):
+                story.append(Paragraph(
+                    f"• {_xml_escape(label)}: {_xml_escape(text)}", cite_style
+                ))
 
     buf = BytesIO()
     doc = SimpleDocTemplate(
@@ -737,11 +823,22 @@ def _serialize_message(msg: Dict[str, Any], include: Any) -> Dict[str, Any]:
             out["citations"] = citations
             segments.append({"type": "CITATION", "citations": citations})
         if include.metadata:
-            out["metadata"] = {
-                "model": msg.get("model"),
-                "latency_ms": msg.get("latency_ms"),
-                "first_token_ms": msg.get("first_token_ms"),
-            }
+            # 只输出后端真实具备的字段；无 token usage 持久化列时不编造用量。
+            # 若检索元数据里带真实 usage（provider 回传并落库），一并透传。
+            meta: Dict[str, Any] = {}
+            if msg.get("model") is not None:
+                meta["model"] = msg.get("model")
+            if msg.get("latency_ms") is not None:
+                meta["latency_ms"] = msg.get("latency_ms")
+            if msg.get("first_token_ms") is not None:
+                meta["first_token_ms"] = msg.get("first_token_ms")
+            usage = (meta_raw or {}).get("usage")
+            if isinstance(usage, dict):
+                clean_usage = {k: v for k, v in usage.items() if v is not None}
+                if clean_usage:
+                    meta["usage"] = clean_usage
+            if meta:
+                out["metadata"] = meta
     out["segments"] = segments
     return out
 
@@ -814,12 +911,22 @@ def _session_md(session: Dict[str, Any], include: Any) -> str:
             lines += ["## 【问】", msg["content"], ""]
         else:
             lines += ["## 【答】", msg["content"], ""]
+            if include.retrieval and msg.get("retrieval"):
+                lines.append("**检索过程:**")
+                for label, text in _render_kv_items(msg["retrieval"], _RETRIEVAL_LABELS):
+                    lines.append(f"- {label}: {text}")
+                lines.append("")
+            if include.verification and msg.get("verification"):
+                lines.append("**答案校验与无依据声明:**")
+                for label, text in _render_kv_items(msg["verification"], _VERIFICATION_LABELS):
+                    lines.append(f"- {label}: {text}")
+                lines.append("")
             if include.metadata and msg.get("metadata"):
                 meta = msg["metadata"]
                 bits = [f"{k}: {v}" for k, v in meta.items() if v is not None]
                 if bits:
                     lines.append(f"- 运行信息：{', '.join(bits)}")
-            if msg.get("citations"):
+            if include.citations and msg.get("citations"):
                 lines.append("**引用来源:**")
                 for i, c in enumerate(msg["citations"], 1):
                     lines.append(f"{i}. {_citation_line(c)}")
@@ -845,7 +952,11 @@ def _session_pdf(session: Dict[str, Any], include: Any) -> bytes:
                 {"type": "head", "text": "【答】"},
                 {"type": "paragraph", "text": msg["content"]},
             ]
-            if msg.get("citations"):
+            if include.retrieval and msg.get("retrieval"):
+                blocks.append({"type": "retrieval", "data": msg["retrieval"]})
+            if include.verification and msg.get("verification"):
+                blocks.append({"type": "verification", "data": msg["verification"]})
+            if include.citations and msg.get("citations"):
                 blocks.append({"type": "citations", "items": msg["citations"]})
     return _blocks_to_pdf(session["title"], meta, blocks)
 
@@ -864,6 +975,73 @@ def _zip_pack(
             zf.writestr("/".join(parts), data)
     buf.seek(0)
     return buf.getvalue(), archive_name, "application/zip"
+
+
+def _build_pack_entries(
+    sessions: List[Dict[str, Any]],
+    fmt: str,
+    include: Any,
+    scope: str,
+) -> List[Tuple[str, bytes]]:
+    """组装将打进 ZIP 的全部条目（manifest / user / index / 会话文件）。
+
+    导出与预览估算共用同一拼装逻辑，保证预览字节口径与真实落盘一致。
+    """
+    total_messages = sum(s["message_count"] for s in sessions)
+    index = [
+        {
+            "conversation_id": s["conversation_id"],
+            "title": s["title"],
+            "message_count": s["message_count"],
+            "citation_count": s["citation_count"],
+            "file": f"chat_sessions/{_safe_path_id(s['conversation_id'])}.{_conv_file_ext(fmt)}",
+        }
+        for s in sessions
+    ]
+    manifest = {
+        "export_format_version": 3,
+        "format_id": "wensu-conversation-archive/v1",
+        "format_name": "文溯自定义会话归档",
+        "format_description": (
+            "文溯自定义归档结构：manifest.json + user.json + chat_session_index.json + "
+            "chat_sessions/<id>.json|.md|.pdf；消息段为 REQUEST/THINK/RESPONSE/"
+            "VERIFICATION/CITATION。该结构为文溯私有归档格式，不宣称与任何厂商"
+            "聊天记录原生导出格式兼容，亦不能被其直接导入。"
+        ),
+        "compatibility": "custom",
+        "kind": "conversations",
+        "exported_at": _iso_now(),
+        "scope": scope,
+        "format": fmt,
+        "include": include.model_dump(),
+        "conversation_count": len(sessions),
+        "total_messages": total_messages,
+        "sessions": index,
+    }
+    user_json = {"user_id": "local", "exported_at": _iso_now()}
+    entries: List[Tuple[str, bytes]] = [
+        ("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")),
+        ("user.json", json.dumps(user_json, ensure_ascii=False, indent=2).encode("utf-8")),
+        ("chat_session_index.json", json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8")),
+    ]
+    for s in sessions:
+        safe = _safe_path_id(s["conversation_id"])
+        if fmt == "json":
+            entries.append((
+                f"chat_sessions/{safe}.json",
+                json.dumps(s, ensure_ascii=False, indent=2).encode("utf-8"),
+            ))
+        elif fmt == "markdown":
+            entries.append((
+                f"chat_sessions/{safe}.md",
+                _session_md(s, include).encode("utf-8"),
+            ))
+        else:
+            entries.append((
+                f"chat_sessions/{safe}.pdf",
+                _session_pdf(s, include),
+            ))
+    return entries
 
 
 def build_conversation_export(
@@ -887,59 +1065,12 @@ def build_conversation_export(
         raise ExportDataError("当前范围下没有可导出的会话记录", status=400)
 
     sessions = [_session_payload(c, include) for c in conversations]
-    total_messages = sum(s["message_count"] for s in sessions)
     stamp = _stamp()
-
-    index = [
-        {
-            "conversation_id": s["conversation_id"],
-            "title": s["title"],
-            "message_count": s["message_count"],
-            "citation_count": s["citation_count"],
-            "file": f"chat_sessions/{_safe_path_id(s['conversation_id'])}.{_conv_file_ext(fmt)}",
-        }
-        for s in sessions
-    ]
-    manifest = {
-        "export_format_version": 3,
-        "kind": "conversations",
-        "exported_at": _iso_now(),
-        "scope": req.scope,
-        "format": fmt,
-        "include": include.model_dump(),
-        "conversation_count": len(sessions),
-        "total_messages": total_messages,
-        "sessions": index,
-    }
-    user_json = {"user_id": "local", "exported_at": _iso_now()}
 
     single = len(sessions) == 1
     if fmt == "json" or not single:
-        # 打包 ZIP
-        ext = "zip"
-        entries: List[Tuple[str, bytes]] = [
-            ("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")),
-            ("user.json", json.dumps(user_json, ensure_ascii=False, indent=2).encode("utf-8")),
-            ("chat_session_index.json", json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8")),
-        ]
-        for s in sessions:
-            safe = _safe_path_id(s["conversation_id"])
-            if fmt == "json":
-                entries.append((
-                    f"chat_sessions/{safe}.json",
-                    json.dumps(s, ensure_ascii=False, indent=2).encode("utf-8"),
-                ))
-            elif fmt == "markdown":
-                entries.append((
-                    f"chat_sessions/{safe}.md",
-                    _session_md(s, include).encode("utf-8"),
-                ))
-            else:
-                entries.append((
-                    f"chat_sessions/{safe}.pdf",
-                    _session_pdf(s, include),
-                ))
-        archive = f"wensu_export_{stamp}.{ext}"
+        entries = _build_pack_entries(sessions, fmt, include, req.scope)
+        archive = f"wensu_export_{stamp}.zip"
         return _zip_pack(entries, archive)
 
     # 单会话直接回原格式
@@ -955,10 +1086,21 @@ def _conv_file_ext(fmt: str) -> str:
     return {"json": "json", "markdown": "md", "pdf": "pdf"}[fmt]
 
 
+def _zip_archive_bytes(entries: List[Tuple[str, bytes]]) -> int:
+    """把条目按真实 DEFLATE 打成内存 ZIP，返回压缩后字节数（预览口径实测用）。"""
+    data, _, _ = _zip_pack(entries, "preview.zip")
+    return len(data)
+
+
 def preview_conversations(
     scope: str, current_id: Optional[str], ids: List[str]
 ) -> Dict[str, Any]:
-    """弹窗预览：真实会话清单（id 前 8 位 + 消息数 + 引用数）+ 粗估体积。"""
+    """弹窗预览：真实会话清单（消息数 / 引用数）+ 与真实打包同口径的体积估算。
+
+    预览不下发格式参数，默认按 JSON 归档口径（与真实 JSON 导出同一条拼装逻辑）：
+    统计将打包进 ZIP 的全部条目（manifest / user / index / 会话文件）未压缩字节，
+    并真实走一次 DEFLATE 压缩得到 ZIP 压缩后字节。
+    """
     conversations = _load_conversations(
         scope, ids if scope == "selected" else ([current_id] if scope == "current" else []), None
     )
@@ -972,11 +1114,19 @@ def preview_conversations(
         }
         for c in conversations
     ]
-    total_messages = sum(i["message_count"] for i in items)
-    # 粗估：每条消息约 6KB（契约 §E-05，未压缩 JSON），前端显示「约」。
-    # 注意单位：6KB/条 → 总 KB 需乘 6，不能再除以 1024（否则 175 条仅 1KB，与实测 132KB 相差两个数量级）。
-    estimated_kb = round(total_messages * 6, 1)
-    return {"items": items, "total": len(items), "estimated_kb": estimated_kb}
+    include = ExportInclude()
+    sessions = [_session_payload(c, include) for c in conversations]
+    # 与真实导出共用同一套条目拼装；默认 JSON 归档口径
+    entries = _build_pack_entries(sessions, "json", include, scope)
+    uncompressed_bytes = sum(len(data) for _, data in entries)
+    zip_bytes = _zip_archive_bytes(entries)
+    return {
+        "items": items,
+        "total": len(items),
+        "estimated_kb": round(zip_bytes / 1024, 1),
+        "estimated_uncompressed_kb": round(uncompressed_bytes / 1024, 1),
+        "estimate_basis": "按实际将打包进 ZIP 的全部条目（manifest/user/index/会话文件）序列化统计未压缩字节，并按真实 DEFLATE 压缩生成估算 ZIP",
+    }
 
 
 # ============================================================

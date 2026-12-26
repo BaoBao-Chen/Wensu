@@ -64,6 +64,8 @@ def export(payload: ExportRequest, engine=Depends(get_rag_engine)):
             data, filename, media_type = build_export(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except ImportError as exc:
+        raise HTTPException(status_code=501, detail=f"导出依赖缺失：{exc}")
     except ExportDataError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
 
@@ -81,6 +83,8 @@ def export_conversations(payload: ConversationExportRequest):
         data, filename, media_type = build_conversation_export(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except ImportError as exc:
+        raise HTTPException(status_code=501, detail=f"导出依赖缺失：{exc}")
     except ExportDataError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
 
@@ -132,6 +136,8 @@ def export_conversations_file(
         data, filename, media_type = build_conversation_export(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except ImportError as exc:
+        raise HTTPException(status_code=501, detail=f"导出依赖缺失：{exc}")
     except ExportDataError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
 
