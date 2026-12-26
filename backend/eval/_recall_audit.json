@@ -1,0 +1,2373 @@
+{
+  "overall": {
+    "docs": 31,
+    "docs_with_gold": 20,
+    "built_nodes_total": 1312,
+    "gold_real_total": 1063,
+    "exact_matched_total": 746,
+    "fuzzy_matched_total": 79,
+    "matched_real_total": 825,
+    "recall_exact": 0.7018,
+    "recall_relaxed": 0.7761,
+    "gold_by_level": {
+      "1": 113,
+      "2": 377,
+      "3": 573
+    },
+    "missing_by_level": {
+      "1": 43,
+      "2": 146,
+      "3": 49
+    }
+  },
+  "rows": [
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 73,
+      "gold_real": 67,
+      "gold_pseudo": 6,
+      "built_nodes": 75,
+      "exact_matched": 56,
+      "fuzzy_matched": 4,
+      "matched_real": 60,
+      "recall_exact": 0.8358,
+      "recall_relaxed": 0.8955,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 课题提出及研究意义",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.4 64 路厚膜混合集成开关模块电路的设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.5 64 路厚膜混合集成开关模块的版图布局与设计",
+          "status": "fuzzy",
+          "matched": "2.5.1模块的版图布局"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 64 路厚膜混合集成开关模块基片材料的选择",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 64 路厚膜混合集成开关模块浆料的选择",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 64 路厚膜混合集成开关模块网框、丝网与网版材料的选择",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.2 绷网粘合",
+          "status": "fuzzy",
+          "matched": "4.1.2.1 绷网"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.3 摩网贴膜",
+          "status": "fuzzy",
+          "matched": "4.1.3.1 摩网"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 64 路厚膜混合集成开关模块丝网的印刷",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.1 丝网印刷厚膜沉积的数学与理论模型",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "6. 总结",
+          "status": "fuzzy",
+          "matched": "6.1 研究工作总结"
+        }
+      ]
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 51,
+      "gold_real": 46,
+      "gold_pseudo": 5,
+      "built_nodes": 62,
+      "exact_matched": 18,
+      "fuzzy_matched": 4,
+      "matched_real": 22,
+      "recall_exact": 0.3913,
+      "recall_relaxed": 0.4783,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "1. 前言",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.1 问题的提出",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 文献综述",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "1.2.5 研究的意义",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2. 研究对象与方法",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 研究对象",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 研究方法",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.1 文献资料法",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.2 问卷调查法",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.3 专家访谈",
+          "status": "fuzzy",
+          "matched": "2.2.3专家访谈：对山西省体育界的专家进行访谈"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.4 数理统计法",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.5 访谈法",
+          "status": "fuzzy",
+          "matched": "2.2.5访谈法：对中北大学主管教学和主管后勤的两位副校长进行了访谈，旨在"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.6 逻辑分析法",
+          "status": "fuzzy",
+          "matched": "2.2.6逻辑分析法：对数据和论据进行分析、综合、归纳、演绎、类比、推理等"
+        },
+        {
+          "level": 1,
+          "gold": "3. 结果与分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 中北大学公共体育开展沙滩排球选项课领导意愿及现有资源的可行性分析",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.1.1 中北大学校系领导意愿",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.1.2 中北大学体育系师资情况",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 中北大学在校一、二年级学生参加沙滩排球课程意愿的调查分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 我校开展沙滩排球课程的理论因素分析",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.3 各级排球运动队的组建与大量排球人口是我校开展沙滩排球的可靠保障",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.5 高校体育教学目标分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.4 沙滩排球课程设计",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.4.2 对学习沙滩排球技术必要性的调查",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.4.6 沙滩排球考核的调查",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.4.7 考核内容及比例",
+          "status": "fuzzy",
+          "matched": "3.4.7.2中北大学沙滩排球第二学期考核内容及比例"
+        },
+        {
+          "level": 1,
+          "gold": "4 . 结论与建议",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 结论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 建议",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "5d5385c1ff3a",
+      "filename": "中国心理学中同性恋研究综述_唐日新.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 9,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "a601d7028749",
+      "filename": "中小学校园欺凌现象的心理学思考_章恩友.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 12,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "c234706fdcf5",
+      "filename": "传染病模型的稳定性分析_王俊芳.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 25,
+      "gold_real": 21,
+      "gold_pseudo": 4,
+      "built_nodes": 85,
+      "exact_matched": 7,
+      "fuzzy_matched": 14,
+      "matched_real": 21,
+      "recall_exact": 0.3333,
+      "recall_relaxed": 1.0,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "2.1 预备知识",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 具有潜伏期的小世界网络SEIR 模型",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "2.3 无永久免疫力的小世界网络SIRS 模型",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "2.4 结论",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 预备知识",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 传染率为βIS~3 的连续SIR 传染病模型",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 生物结论与意义",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 预备知识",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 模型的建立",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "4.4 结论",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "5.1 预备知识",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 模型的假设与建立",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "5.3 模拟结果与分析",
+          "status": "fuzzy",
+          "matched": "[37]"
+        },
+        {
+          "level": 2,
+          "gold": "5.4 结论",
+          "status": "fuzzy",
+          "matched": "[37]"
+        }
+      ]
+    },
+    {
+      "doc_id": "58b5ec3e0622",
+      "filename": "具身认知_认知心理学的新取向_叶浩生.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 4,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "08d48239183b",
+      "filename": "化工仿真系统的研究与开发_郭艳军.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 58,
+      "gold_real": 51,
+      "gold_pseudo": 7,
+      "built_nodes": 51,
+      "exact_matched": 38,
+      "fuzzy_matched": 1,
+      "matched_real": 39,
+      "recall_exact": 0.7451,
+      "recall_relaxed": 0.7647,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 建模与仿真技术简介",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 本课题的研究对象、研究内容及意义",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.4 本章小结",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 化工视景仿真子系统的总体设计及关键技术",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.3 化工工艺模型仿真子系统的总体设计和关键技术",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.4 本章小结",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 化工工艺流程建模基础",
+          "status": "fuzzy",
+          "matched": "3.1.2工艺流程建模"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 工艺模型的简化",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.4 化工系统典型工艺模型的建立",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.5 本章小结",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 化工视景仿真子系统的实现",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 化工工艺模型仿真子系统的实现",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 本章小结",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "e26911aa31a2",
+      "filename": "基于DSP_GPS_GSM_GIS的移动目标定位与监控系统设计研究_张樨.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 68,
+      "gold_real": 59,
+      "gold_pseudo": 9,
+      "built_nodes": 75,
+      "exact_matched": 48,
+      "fuzzy_matched": 1,
+      "matched_real": 49,
+      "recall_exact": 0.8136,
+      "recall_relaxed": 0.8305,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "第一章 绪论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 DSP基本知识",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.4 GIS基本理论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.5 系统功能",
+          "status": "fuzzy",
+          "matched": "二、系统功能的进一步细化：为了更加面向市场，同时也为了该系统能够尽快地走"
+        },
+        {
+          "level": 2,
+          "gold": "3.6 系统开发环境的选择",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 TMS320 VC33 的基本硬件电路设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.5 ITRAX02 及其外围电路设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.6 TC351及其外围电路图设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.8 移动定位终端DSP系统的引导加载设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 以GIS为基础的矢量电子地图设计、制作、集成与管理",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "第六章 结论",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "b9f6984397e5",
+      "filename": "基于LabVIEW的电机实验系统研究与设计_林爽.pdf",
+      "branch": "扫描件",
+      "gold_total": 66,
+      "gold_real": 60,
+      "gold_pseudo": 6,
+      "built_nodes": 52,
+      "exact_matched": 45,
+      "fuzzy_matched": 4,
+      "matched_real": 49,
+      "recall_exact": 0.75,
+      "recall_relaxed": 0.8167,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "1 绪论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.1 课题提出的背景及研究意义",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2 虚拟仪器的测量原理及系统方案设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 虚拟仪器技术",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 信号测量原理",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.4 总体方案设计",
+          "status": "fuzzy",
+          "matched": "5.1 软件总体方案设计"
+        },
+        {
+          "level": 1,
+          "gold": "3 信号调理电路的设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 信号调理电路板方案设计",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.1.3 设计思路",
+          "status": "fuzzy",
+          "matched": "基本设计思路"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 步进电机的信号调理电路设计",
+          "status": "fuzzy",
+          "matched": "3.2.1 信号调理电路设计"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 异步电机的信号调理电路设计",
+          "status": "fuzzy",
+          "matched": "3.2.1 信号调理电路设计"
+        },
+        {
+          "level": 1,
+          "gold": "4 同步数据采集卡的设计及实现",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.1 CPLD 的设计与应用",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "5 实验系统软件设计与实现",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 数据采集卡驱动程序的设计",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "0af8c49f81a9",
+      "filename": "外语学习倦怠与人格特征的相关性研究_彭晓红.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 59,
+      "gold_real": 51,
+      "gold_pseudo": 8,
+      "built_nodes": 66,
+      "exact_matched": 46,
+      "fuzzy_matched": 3,
+      "matched_real": 49,
+      "recall_exact": 0.902,
+      "recall_relaxed": 0.9608,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "Chapter I Introduction",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.5 The Related Studies on FLLB and Personality Traits Home and Abroad",
+          "status": "fuzzy",
+          "matched": "2.4 Personality"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 Results and Analysis of FLLBI",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.4 The correlation between FLLB and the Big Five Personality",
+          "status": "fuzzy",
+          "matched": "4.2.3 The Big Five Personality"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 Implications",
+          "status": "fuzzy",
+          "matched": "5.2.2 Pedagogical implications"
+        }
+      ]
+    },
+    {
+      "doc_id": "ce4fba161a56",
+      "filename": "大学生太极拳锻炼态度及其影响因素的研究_王琳.pdf",
+      "branch": "扫描件",
+      "gold_total": 58,
+      "gold_real": 52,
+      "gold_pseudo": 6,
+      "built_nodes": 68,
+      "exact_matched": 41,
+      "fuzzy_matched": 4,
+      "matched_real": 45,
+      "recall_exact": 0.7885,
+      "recall_relaxed": 0.8654,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.3 文献综述",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.4 太极拳锻炼态度的相关概念",
+          "status": "fuzzy",
+          "matched": "1.4.2 太极拳锻炼态度"
+        },
+        {
+          "level": 1,
+          "gold": "2 研究对象与研究方法",
+          "status": "fuzzy",
+          "matched": "2.1 研究对象"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 研究方法",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "3 结果与分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 大学生太极拳锻炼态度的总体评价",
+          "status": "fuzzy",
+          "matched": "1.4.2 太极拳锻炼态度"
+        },
+        {
+          "level": 3,
+          "gold": "3.2.5 影响大学生太极拳认知水平的因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 大学生对太极拳的情感及影响因素",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.4 影响大学生太极拳情感的因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.6 大学生太极拳锻炼的习惯及其影响因素",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "4 结论与建议",
+          "status": "fuzzy",
+          "matched": "4.1 结论"
+        }
+      ]
+    },
+    {
+      "doc_id": "869de11cc1d3",
+      "filename": "大学生恋爱原因的心理学分析_傅佐东.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 7,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "17616d7315c4",
+      "filename": "对环保行为的心理学解读——规范焦点理论述评_韦庆旺.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 14,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "e9acd943aa57",
+      "filename": "希望_心理学的研究述评_刘孟超.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 22,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "4556c3ac35cb",
+      "filename": "形貌可控纳米TiO_2的制备及光催化性能_赵静贤.pdf",
+      "branch": "扫描件",
+      "gold_total": 92,
+      "gold_real": 87,
+      "gold_pseudo": 5,
+      "built_nodes": 80,
+      "exact_matched": 58,
+      "fuzzy_matched": 6,
+      "matched_real": 64,
+      "recall_exact": 0.6667,
+      "recall_relaxed": 0.7356,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 纳米TiO_2的晶型及晶体结构",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 纳米TiO_2的光催化反应机理",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "1.2.2 纳米TiO_2光降解机理简介",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "1.2.3 内米TiO_2光催化降解反应的影响因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 纳米TiO_2粉体制备方法简介",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.4 特殊形貌纳米TiO_2光催化剂的制备方法",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.5 TiO_2光催化剂在环境保护方面的应用",
+          "status": "fuzzy",
+          "matched": "1.5 $ TiO_{2} $ 光催化剂在环境保护方面的应用"
+        },
+        {
+          "level": 2,
+          "gold": "1.6 本课题的目的及研究内容",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2 实验方法的确定",
+          "status": "fuzzy",
+          "matched": "5.1 实验"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 实验材料",
+          "status": "fuzzy",
+          "matched": "5.1 实验"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 样品表征",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.3 样品光催化性能的测定",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.3.4 TiO_2催化活性的评价",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "3 溶胶-凝胶法工艺优化",
+          "status": "fuzzy",
+          "matched": "1.3.5 溶胶-凝胶法"
+        },
+        {
+          "level": 3,
+          "gold": "3.2.3 硝酸添加量对凝胶速率的影晌",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 各因素对光催化性能的影响",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.1 不同溶剂用量下形成的TiO_2光催化活性",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.2 不同硝酸用量下形成的TiO_2光催化活性",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.3 不同乙酰丙酮用量下形成的TiO_2光催化活性",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.4 不同水量下形成的TiO_2光催化剂的光催化活性",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.3.7 TiO_2光催化剂的投加量对光催化反应的影响",
+          "status": "fuzzy",
+          "matched": "3.3.7 $ TiO_{2} $ 光催化剂的投加量对光催化反应的影响"
+        },
+        {
+          "level": 1,
+          "gold": "4 介孔TiO_2的制备",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 结果与讨论",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "5 TiO_2微管的制备",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 结果与讨论",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "6 掺杂Fe~(3+)带状纳米TiO_2的制备",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "6.2 实验结果与讨论",
+          "status": "fuzzy",
+          "matched": "5.1 实验"
+        },
+        {
+          "level": 2,
+          "gold": "6.3 纳米TiO_2带状体形成机理分析",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "6 结论",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "6f3caff3ce30",
+      "filename": "心理学常用效应量的选用与分析_郑昊敏.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 31,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "c83054d418e4",
+      "filename": "心理学研究方法中“质”与“量”的整合_周明洁.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 7,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "2d8da4f57591",
+      "filename": "思想政治教育心理学研究综述_杨芷英.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 14,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "c72e946fae61",
+      "filename": "教育心理学综述_李海燕.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 6,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "2faa674a3db9",
+      "filename": "新时期大学生思想政治教育中的自我教育研究_李妮娜.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 60,
+      "gold_real": 53,
+      "gold_pseudo": 7,
+      "built_nodes": 28,
+      "exact_matched": 21,
+      "fuzzy_matched": 1,
+      "matched_real": 22,
+      "recall_exact": 0.3962,
+      "recall_relaxed": 0.4151,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 选题依据",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 研究现状综述",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 研究的目的和意义",
+          "status": "fuzzy",
+          "matched": "1.3.1研究的目的"
+        },
+        {
+          "level": 2,
+          "gold": "1.4 研究思路",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.5 研究方法",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2.思想政治教育中的自我教育的概念、特点",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 思想政治教育中自我教育的概念",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 思想政治教育中自我教育的特点",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "3.大学生思想政治教育中的自我教育现状",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 调查概况",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.1.1 调查对象及基本概况",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.1.2 调查内容与实施情况",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 调查现状",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.2.1 学生的现状",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.2.2 高校思想政治教育的现状",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "4.问题解析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 大学生自身存在的问题",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.1 大学生心理发展的特点",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.2 自我意识的矛盾冲突",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.3 缺乏远大理想与科学信念的追求",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 高校层面的原因",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.1 高校对大学生主体性的培养有待改进",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.2 大学生思想政治自我教育评价体系不健全",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.3 教师的模范和指导作用没有得到充分发挥",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 社会层面的原因",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.3.1 多元文化和传统社会价值观念带来的负面影响",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.3.2 市场经济重利性的消极影响",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.3.3 网络环境的复杂影响",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.4 家庭层面的原因",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "5.新时期促进大学生思想政治自我教育的对策",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.1 增强大学生自我意识",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "5.2.4 改进思想政治教育课程",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "b83c968d73eb",
+      "filename": "槽钢辊弯成型过程的有限元模拟_赵永娟.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 72,
+      "gold_real": 67,
+      "gold_pseudo": 5,
+      "built_nodes": 104,
+      "exact_matched": 55,
+      "fuzzy_matched": 1,
+      "matched_real": 56,
+      "recall_exact": 0.8209,
+      "recall_relaxed": 0.8358,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "1 绪论",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2 槽钢辊弯成型过程变形与受力分析",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "3 槽钢辊弯成型过程参数计算",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.1.2 弯曲90°展开料计算方法",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "4 辊弯成型有限元基本理论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.5 有限变形基本理论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 分析模型的建立",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "5.3.1 各道次位移场分析",
+          "status": "fuzzy",
+          "matched": "5.3 .1 各道次位移场分析"
+        },
+        {
+          "level": 2,
+          "gold": "5.4 各道次横向、纵向应变及横向、纵向应力分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.5 各道次关键节点位移、等效应力、等效应变时间历程曲线分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.9 辊弯成型过程工艺优化",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "6 总结和展望",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "677f42042981",
+      "filename": "独立学院“90”后大学生思想特点及其教育对策研究_段强.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 58,
+      "gold_real": 52,
+      "gold_pseudo": 6,
+      "built_nodes": 39,
+      "exact_matched": 25,
+      "fuzzy_matched": 1,
+      "matched_real": 26,
+      "recall_exact": 0.4808,
+      "recall_relaxed": 0.5,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 选题依据和研究背景",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 课题研究目的",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 理论意义和实际应用价值",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.4 国内研究现状和发展动态",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.5 研究思路",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.6 研究方法",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.7 本文创新之处",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2. 独立学院“90 后”大学生思想特点概况",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 独立学院“90 后”大学生思想特点的调查概况",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 独立学院“90 后“大学生思想特点及问题分析",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.1 主流积极向上，具有一定的认同感和辨别力",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.3 目标明确，对未来有较清晰的定位，但更加现实，不愿付出",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.4 消费习惯趋于理性，享受型消费抬头",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.3 本章小结",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 政治环境因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 全面对外开放政策的影响",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 传媒技术发展的影响",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.4 家庭环境的影响",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.5 教育环境因素的影响",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.6 本章小结",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 创新思想教育观念，在高校思想教育中融入人文关怀",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 不断丰富独立学院“90 后”大学生思想教育内容",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.1 加强理想信念教育",
+          "status": "fuzzy",
+          "matched": "4.2.1要加强理想信念教育"
+        },
+        {
+          "level": 3,
+          "gold": "4.2.3 加强诚信建设，强化诚信意识",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 丰富思想教育形式和途径",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.3.2 提高思想教育队伍整体素质",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.4 本章小结",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "3627f17e9432",
+      "filename": "独立学院学生学习倦怠状况研究_杨阳.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 49,
+      "gold_real": 41,
+      "gold_pseudo": 8,
+      "built_nodes": 38,
+      "exact_matched": 26,
+      "fuzzy_matched": 0,
+      "matched_real": 26,
+      "recall_exact": 0.6341,
+      "recall_relaxed": 0.6341,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 问题的提出",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 文献综述",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 研究意义",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 学习态度方面",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 学习习惯、方法方面",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.3 学习期望方面",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 社会因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 学校因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 家庭因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.4 学生自身因素",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 国家和社会力量充分支持",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 学校积极应对",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 加强思想政治教育",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.4 家庭给予关爱",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.5 自身积极应对",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "2f968d22167d",
+      "filename": "社会性别视野下中北大学女大学生体育参与分析及对策研究_荆伟伟.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 45,
+      "gold_real": 40,
+      "gold_pseudo": 5,
+      "built_nodes": 32,
+      "exact_matched": 26,
+      "fuzzy_matched": 3,
+      "matched_real": 29,
+      "recall_exact": 0.65,
+      "recall_relaxed": 0.725,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "1. 前言",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 研究的目的及意义",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2. 文献综述",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 有关概念的界定",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "3. 研究对象及方法",
+          "status": "fuzzy",
+          "matched": "3.1 研究对象"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 研究工具",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 研究方法",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 女大学生性别角色类型与体育认知、体育意识的分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 女大学生性别角色类型与直接体育参与的分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 女大学生性别角色类型与间接体育参与的分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.4 性别角色视野下女大学生参与体育运动的动机及项目",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.5 性别角度下影响女大学生参加体育活动的原因分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.1 结论",
+          "status": "fuzzy",
+          "matched": "5.结论与建议"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 建议",
+          "status": "fuzzy",
+          "matched": "5.结论与建议"
+        }
+      ]
+    },
+    {
+      "doc_id": "d314cd89cd50",
+      "filename": "英语专业本科毕业论文文献综述体裁分析_张雅珺.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 48,
+      "gold_real": 43,
+      "gold_pseudo": 5,
+      "built_nodes": 35,
+      "exact_matched": 31,
+      "fuzzy_matched": 1,
+      "matched_real": 32,
+      "recall_exact": 0.7209,
+      "recall_relaxed": 0.7442,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "Chapter Ⅰ Introduction",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "Chapter Ⅱ Literature Review",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 Studies on undergraduates’ graduation theses",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 Overview of the studies on literature review",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "2.2.6 Studies on LR at home & abroad and O’Connell & Jin’s study",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.3 Studies on genre and genre analysis",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "Chapter Ⅲ Research Methodology",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 Research purpose and questions",
+          "status": "fuzzy",
+          "matched": "3.1.1 Research purpose"
+        },
+        {
+          "level": 1,
+          "gold": "Chapter Ⅳ Results and Discussion",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 Problems existing in each move",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.3.5 Move 5: summarization and transition to the next section",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "Chapter Ⅴ Conclusion",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "7a4120aca262",
+      "filename": "行为金融学与心理学_刘力.pdf",
+      "branch": "文本层",
+      "gold_total": null,
+      "gold_real": null,
+      "built_nodes": 6,
+      "exact_matched": null,
+      "fuzzy_matched": null,
+      "matched_real": null,
+      "recall_exact": null,
+      "recall_relaxed": null,
+      "source": "unavailable",
+      "missing": []
+    },
+    {
+      "doc_id": "62b976e8f6ae",
+      "filename": "西方社会思潮影响下大学生价值观培育研究_朱诗可.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 56,
+      "gold_real": 50,
+      "gold_pseudo": 6,
+      "built_nodes": 47,
+      "exact_matched": 35,
+      "fuzzy_matched": 15,
+      "matched_real": 50,
+      "recall_exact": 0.7,
+      "recall_relaxed": 1.0,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 研究缘由",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 研究现状",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 研究内容",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "1.4 研究方法",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 西方社会思潮的内涵与特征",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 大学生价值观的内涵与特征",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 新自由主义思潮",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 个人主义思潮",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "3.3 消费主义思潮",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "3.4 功利主义思潮",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 西方社会思潮对大学生价值观的影响表现",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 西方社会思潮对大学生价值观影响的原因分析",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "5.1 以社会主义核心价值观为引领",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 优化西方社会思潮在大学生中的传播途径",
+          "status": "fuzzy",
+          "matched": "８；"
+        },
+        {
+          "level": 2,
+          "gold": "5.3 发挥社会、学校与大学生自身的合力作用",
+          "status": "fuzzy",
+          "matched": "８；"
+        }
+      ]
+    },
+    {
+      "doc_id": "ac8fc396c78f",
+      "filename": "论微信对大学生思想政治教育的影响研究_李海清.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 67,
+      "gold_real": 61,
+      "gold_pseudo": 6,
+      "built_nodes": 57,
+      "exact_matched": 50,
+      "fuzzy_matched": 2,
+      "matched_real": 52,
+      "recall_exact": 0.8197,
+      "recall_relaxed": 0.8525,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 研究背景",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 国内外研究现状",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.3 研究的目的和意义",
+          "status": "fuzzy",
+          "matched": "1.3.1 研究的目的"
+        },
+        {
+          "level": 2,
+          "gold": "1.4 研究的思路和方法",
+          "status": "fuzzy",
+          "matched": "1.4.1 研究的思路"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 大学生思想政治教育面临问题分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 大学生思想政治教育载体分析讨论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 问卷说明",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 微信的负面因素为大学生思想政治教育工作带来的挑战",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.1 以大学生为工作重心，加强思想政治教育引导",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 以教育者为工作主力，创新优化大学生思想政治教育模式",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.3 从社会监督的角度来看，为大学生思想教育营造良好网络环境",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "dcc566739fc2",
+      "filename": "面向对象的电动助力转向系统仿真分析_董亮.pdf",
+      "branch": "扫描件",
+      "gold_total": 64,
+      "gold_real": 59,
+      "gold_pseudo": 5,
+      "built_nodes": 66,
+      "exact_matched": 50,
+      "fuzzy_matched": 1,
+      "matched_real": 51,
+      "recall_exact": 0.8475,
+      "recall_relaxed": 0.8644,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "1 绪论",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2 转向系统机械建模仿真平台比较与选择",
+          "status": "fuzzy",
+          "matched": "2.1 转向系统机械建模仿真平台"
+        },
+        {
+          "level": 1,
+          "gold": "3 基于Modelica/Dymola整车模型建立与验证",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "4 电动助力转向系统控制策略研究与验证",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.2 直线型助力特性曲线设计",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 EPS系统的控制策略研究",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "5 EPS系统的联合仿真和实时仿真系统验证",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 系统联合仿真分析",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "6 结论与展望",
+          "status": "missing"
+        }
+      ]
+    },
+    {
+      "doc_id": "c4f7e47255b5",
+      "filename": "高校学生体质健康现状及影响因素分析_董鹏.pdf",
+      "branch": "学位论文文本层",
+      "gold_total": 48,
+      "gold_real": 42,
+      "gold_pseudo": 6,
+      "built_nodes": 61,
+      "exact_matched": 23,
+      "fuzzy_matched": 10,
+      "matched_real": 33,
+      "recall_exact": 0.5476,
+      "recall_relaxed": 0.7857,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 2,
+          "gold": "1.1 研究背景",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 研究目的及意义",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.1 相关概念的解释",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 国外研究现状",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.3 国内研究现状",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "3 研究对象与方法",
+          "status": "fuzzy",
+          "matched": "3.1 研究对象"
+        },
+        {
+          "level": 2,
+          "gold": "3.2 研究方法",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "3.2.2 问卷调查法",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 中北大学学生体质健康现状的研究",
+          "status": "fuzzy",
+          "matched": "2.1.1体质"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.3 2015年12月与2014年 12月数据对比分析(学院)",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 调查对象的基本信息情况",
+          "status": "fuzzy",
+          "matched": "3.1.1调查对象"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 学生参与体育活动基本情况",
+          "status": "fuzzy",
+          "matched": "一、基本情况"
+        },
+        {
+          "level": 3,
+          "gold": "4.3.2 学生参与体育运动情况",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.3.3 体质健康测试培训情况",
+          "status": "fuzzy",
+          "matched": "2.1.1体质"
+        },
+        {
+          "level": 2,
+          "gold": "4.4 学生对体质健康的认知状况",
+          "status": "fuzzy",
+          "matched": "2.1.1体质"
+        },
+        {
+          "level": 2,
+          "gold": "4.5 学生对体质健康测试的认知",
+          "status": "fuzzy",
+          "matched": "2.1.1体质"
+        },
+        {
+          "level": 2,
+          "gold": "4.6 学生体质健康发展的影响因素",
+          "status": "fuzzy",
+          "matched": "2.1.1体质"
+        },
+        {
+          "level": 2,
+          "gold": "5.1 结论",
+          "status": "fuzzy",
+          "matched": "5 结论与建议"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 建议",
+          "status": "fuzzy",
+          "matched": "5 结论与建议"
+        }
+      ]
+    },
+    {
+      "doc_id": "fa6512869e40",
+      "filename": "高等教育大众化背景下大学生的择业观研究_宋林艳.pdf",
+      "branch": "扫描件",
+      "gold_total": 67,
+      "gold_real": 61,
+      "gold_pseudo": 6,
+      "built_nodes": 59,
+      "exact_matched": 47,
+      "fuzzy_matched": 3,
+      "matched_real": 50,
+      "recall_exact": 0.7705,
+      "recall_relaxed": 0.8197,
+      "source": "pdf-outline",
+      "missing": [
+        {
+          "level": 1,
+          "gold": "1. 绪论",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "1.1 选题的背景和意义",
+          "status": "fuzzy",
+          "matched": "1.1.1 选题的背景"
+        },
+        {
+          "level": 2,
+          "gold": "1.2 国内外研究现状",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "2. 择业观和高等教育大众化背景的理论分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "2.2 大学生择业观的解读",
+          "status": "fuzzy",
+          "matched": "2.1 择业观的解读"
+        },
+        {
+          "level": 1,
+          "gold": "3. 高等教育大众化背景下大学生择业观现状的调查分析",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "3.1 当前中北大学大学生择业观的实证调查",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.1 经济发展的影响",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "4.1.1 市场经济发展的双刃剑作用",
+          "status": "fuzzy",
+          "matched": "4.1.1 市场经济发展的双刃剑作用的影响"
+        },
+        {
+          "level": 2,
+          "gold": "4.2 制度改革的制约",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "4.3 高等教育发展的影响",
+          "status": "missing"
+        },
+        {
+          "level": 1,
+          "gold": "5. 引导当前大学生树立科学的择业观的建议",
+          "status": "missing"
+        },
+        {
+          "level": 2,
+          "gold": "5.2 高校层面",
+          "status": "missing"
+        },
+        {
+          "level": 3,
+          "gold": "5.3.1 用人单位改变盲目追求高学历，排斥应届毕业生的观念",
+          "status": "missing"
+        }
+      ]
+    }
+  ],
+  "unavailable": [
+    {
+      "doc_id": "5d5385c1ff3a",
+      "filename": "中国心理学中同性恋研究综述_唐日新.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "a601d7028749",
+      "filename": "中小学校园欺凌现象的心理学思考_章恩友.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "58b5ec3e0622",
+      "filename": "具身认知_认知心理学的新取向_叶浩生.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "869de11cc1d3",
+      "filename": "大学生恋爱原因的心理学分析_傅佐东.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "17616d7315c4",
+      "filename": "对环保行为的心理学解读——规范焦点理论述评_韦庆旺.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "e9acd943aa57",
+      "filename": "希望_心理学的研究述评_刘孟超.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "6f3caff3ce30",
+      "filename": "心理学常用效应量的选用与分析_郑昊敏.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "c83054d418e4",
+      "filename": "心理学研究方法中“质”与“量”的整合_周明洁.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "2d8da4f57591",
+      "filename": "思想政治教育心理学研究综述_杨芷英.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "c72e946fae61",
+      "filename": "教育心理学综述_李海燕.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    },
+    {
+      "doc_id": "7a4120aca262",
+      "filename": "行为金融学与心理学_刘力.pdf",
+      "reason": "目录页/内嵌大纲均取不到"
+    }
+  ],
+  "missing_samples": [
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "level": 2,
+      "gold": "1.1 课题提出及研究意义"
+    },
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "level": 2,
+      "gold": "2.4 64 路厚膜混合集成开关模块电路的设计"
+    },
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "level": 2,
+      "gold": "3.1 64 路厚膜混合集成开关模块基片材料的选择"
+    },
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "level": 2,
+      "gold": "3.2 64 路厚膜混合集成开关模块浆料的选择"
+    },
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "level": 2,
+      "gold": "3.3 64 路厚膜混合集成开关模块网框、丝网与网版材料的选择"
+    },
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "level": 2,
+      "gold": "4.2 64 路厚膜混合集成开关模块丝网的印刷"
+    },
+    {
+      "doc_id": "89d7aec50e42",
+      "filename": "64路厚膜混合集成开关模块的研制_朴现磊.pdf",
+      "level": 3,
+      "gold": "4.2.1 丝网印刷厚膜沉积的数学与理论模型"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 1,
+      "gold": "1. 前言"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 2,
+      "gold": "1.1 问题的提出"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 2,
+      "gold": "1.2 文献综述"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 3,
+      "gold": "1.2.5 研究的意义"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 1,
+      "gold": "2. 研究对象与方法"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 2,
+      "gold": "2.1 研究对象"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 2,
+      "gold": "2.2 研究方法"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 3,
+      "gold": "2.2.1 文献资料法"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 3,
+      "gold": "2.2.2 问卷调查法"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 3,
+      "gold": "2.2.4 数理统计法"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 1,
+      "gold": "3. 结果与分析"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 2,
+      "gold": "3.1 中北大学公共体育开展沙滩排球选项课领导意愿及现有资源的可行性分析"
+    },
+    {
+      "doc_id": "096ba8011944",
+      "filename": "中北大学开设沙滩排球选项课的可行性研究_李士荣.pdf",
+      "level": 3,
+      "gold": "3.1.1 中北大学校系领导意愿"
+    }
+  ]
+}

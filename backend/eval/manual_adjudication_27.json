@@ -1,0 +1,245 @@
+[
+  {
+    "qid": "N025",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "partial",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": false
+  },
+  {
+    "qid": "N028",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "N031",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "N034",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "partial",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": false
+  },
+  {
+    "qid": "N037",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "N040",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "N043",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q008",
+    "bucket": "章节定位",
+    "main": "partial",
+    "secondary": "correct",
+    "human": "partial",
+    "main_self_consistent": false,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q009",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q010",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q018",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q019",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q020",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "partial",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": false
+  },
+  {
+    "qid": "Q027",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q028",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q036",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q037",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q038",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q046",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q047",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q048",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q053",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q054",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": false,
+    "secondary_self_consistent": false
+  },
+  {
+    "qid": "Q058",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": false
+  },
+  {
+    "qid": "Q066",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q067",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "correct",
+    "human": "correct",
+    "main_self_consistent": false,
+    "secondary_self_consistent": true
+  },
+  {
+    "qid": "Q068",
+    "bucket": "章节定位",
+    "main": "correct",
+    "secondary": "partial",
+    "human": "correct",
+    "main_self_consistent": true,
+    "secondary_self_consistent": false
+  }
+]
