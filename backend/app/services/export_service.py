@@ -1,25 +1,34 @@
-"""统一导出服务：问答 / 对比结果打包为 Markdown、JSON、PDF 文件流
+"""统一导出服务：问答 / 对比 / 章节 / 文档 / 会话历史打包为 Markdown、JSON、PDF / ZIP
 
 - Markdown / JSON 为纯文本落盘；
 - PDF 使用 reportlab 排版，内嵌 Windows 自带中文字体（微软雅黑 msyh.ttc，
   回退宋体 simsun.ttc），中文不依赖系统临时字体，不出现方块乱码；
+- 会话历史打包用标准库 ``zipfile`` 生成 ZIP（manifest.json / user.json /
+  chat_session_index.json / chat_sessions/*），路径全部相对、无绝对路径；
 - 返回 ``(bytes, filename, media_type)``，文件名带时间戳，由路由补
   ``Content-Disposition``。
 """
 from __future__ import annotations
 
+import io
 import json
 import re
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.config import get_settings
+from app.db import session
 from app.models.export import ExportRequest
 from app.utils.logger import logger
 
 VALID_FORMATS = {"md", "json", "pdf"}
+CONV_FORMATS = {"json", "markdown", "pdf"}
 
 _UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|\s]+')
+# 路径穿越字符（id 落到 zip 路径段前再清一遍）
+_UNSAFE_PATH_RE = re.compile(r'[^A-Za-z0-9_\-]')
 
 # Windows 自带中文字体；优先微软雅黑，缺失时回退宋体
 _FONT_CANDIDATES = [
@@ -28,6 +37,14 @@ _FONT_CANDIDATES = [
 ]
 _FONT_NAME = "WenSuCJK"
 _FONT_REGISTERED = False
+
+
+class ExportDataError(Exception):
+    """导出缺少必要数据（无摘要 / 文档不存在）；路由层映射为 400 / 404"""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
 
 
 # ============================================================
@@ -64,12 +81,30 @@ def _citation_line(c: Dict[str, Any]) -> str:
 def _safe_base(title: Optional[str], kind: str) -> str:
     base = _UNSAFE_FILENAME_RE.sub("_", (title or "").strip())[:60]
     if not base:
-        base = "文溯对比报告" if kind == "compare" else "文溯问答记录"
+        if kind == "compare":
+            base = "文溯对比报告"
+        elif kind == "chapter":
+            base = "文溯章节摘要"
+        elif kind == "document":
+            base = "文溯文档摘要"
+        else:
+            base = "文溯问答记录"
     return base
 
 
+def _safe_path_id(conv_id: str) -> str:
+    """会话 id 落到 zip 路径段：只留安全字符，杜绝路径穿越"""
+    return _UNSAFE_PATH_RE.sub("_", (conv_id or "").strip()) or "conversation"
+
+
 def _stamp() -> str:
-    return datetime.now().strftime("%Y%m%d_%H%M%S")
+    # 秒级时间戳 + 6 位随机后缀：同一秒重复导出不撞名、不互相覆盖
+    import uuid
+    return f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+
+
+def _iso_now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
 
 
 def _to_dict_list(citations: List[Any]) -> List[Dict[str, Any]]:
@@ -83,7 +118,7 @@ def _to_dict_list(citations: List[Any]) -> List[Dict[str, Any]]:
 
 
 # ============================================================
-# Markdown
+# Markdown（问答 / 对比 既有实现）
 # ============================================================
 
 
@@ -117,6 +152,40 @@ def _build_md(payload: ExportRequest) -> bytes:
             for d in comp.differences:
                 lines.append(f"- {d}")
             lines.append("")
+        if comp.matrix:
+            lines += ["## 维度对齐表", ""]
+            name_map = {
+                d.get("doc_id"): d.get("doc_name") or d.get("doc_id")
+                for d in comp.docs
+            }
+            for row in comp.matrix:
+                dim = row.get("dimension") or "未命名维度"
+                lines.append(f"### {dim}")
+                for cell in row.get("cells") or []:
+                    doc_name = name_map.get(cell.get("doc_id")) or cell.get("doc_id") or "未命名文档"
+                    text = (cell.get("text") or "").strip() or "未提及"
+                    lines.append(f"- {doc_name}：{text}")
+                lines.append("")
+        if comp.alignment is not None:
+            alignment = comp.alignment or {}
+            overall = alignment.get("overall")
+            lines += ["## 维度对齐度", ""]
+            if overall is None:
+                lines.append("- 总体对齐度：—（信号不足）")
+            else:
+                lines.append(f"- 总体对齐度：{round(float(overall) * 100, 1)}%")
+            comps = alignment.get("components") or {}
+            label_map = {
+                "method": "方法重合",
+                "terminology": "术语一致",
+                "metric": "指标可比",
+                "conclusion": "结论互证",
+            }
+            for key, label in label_map.items():
+                val = comps.get(key)
+                val_bit = f"{round(float(val) * 100, 1)}%" if val is not None else "—"
+                lines.append(f"- {label}：{val_bit}")
+            lines.append("")
         if comp.docs:
             lines += ["## 逐文档摘要", ""]
             for doc in comp.docs:
@@ -134,7 +203,7 @@ def _build_md(payload: ExportRequest) -> bytes:
 
 
 # ============================================================
-# JSON
+# JSON（问答 / 对比 既有实现）
 # ============================================================
 
 
@@ -198,50 +267,29 @@ def _build_pdf(payload: ExportRequest) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import cm
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
 
     font_name = _register_cjk_font()
 
     title_style = ParagraphStyle(
-        "wensu-title",
-        fontName=font_name,
-        fontSize=16,
-        leading=22,
-        textColor=colors.HexColor("#173F3E"),
-        spaceAfter=10,
+        "wensu-title", fontName=font_name, fontSize=16, leading=22,
+        textColor=colors.HexColor("#173F3E"), spaceAfter=10,
     )
     meta_style = ParagraphStyle(
-        "wensu-meta",
-        fontName=font_name,
-        fontSize=9,
-        leading=13,
-        textColor=colors.HexColor("#7E8D89"),
-        spaceAfter=8,
+        "wensu-meta", fontName=font_name, fontSize=9, leading=13,
+        textColor=colors.HexColor("#7E8D89"), spaceAfter=8,
     )
     head_style = ParagraphStyle(
-        "wensu-head",
-        fontName=font_name,
-        fontSize=11.5,
-        leading=16,
-        textColor=colors.HexColor("#215A59"),
-        spaceBefore=10,
-        spaceAfter=5,
+        "wensu-head", fontName=font_name, fontSize=11.5, leading=16,
+        textColor=colors.HexColor("#215A59"), spaceBefore=10, spaceAfter=5,
     )
     body_style = ParagraphStyle(
-        "wensu-body",
-        fontName=font_name,
-        fontSize=9.5,
-        leading=15,
-        wordWrap="CJK",
-        textColor=colors.HexColor("#18211F"),
+        "wensu-body", fontName=font_name, fontSize=9.5, leading=15,
+        wordWrap="CJK", textColor=colors.HexColor("#18211F"),
     )
     cite_style = ParagraphStyle(
-        "wensu-cite",
-        fontName=font_name,
-        fontSize=9,
-        leading=13.5,
-        wordWrap="CJK",
-        textColor=colors.HexColor("#4B5956"),
+        "wensu-cite", fontName=font_name, fontSize=9, leading=13.5,
+        wordWrap="CJK", textColor=colors.HexColor("#4B5956"),
     )
 
     story: List[Any] = []
@@ -310,13 +358,8 @@ def _build_pdf(payload: ExportRequest) -> bytes:
 
     buf = BytesIO()
     doc = SimpleDocTemplate(
-        buf,
-        pagesize=A4,
-        leftMargin=1.8 * cm,
-        rightMargin=1.8 * cm,
-        topMargin=1.8 * cm,
-        bottomMargin=1.8 * cm,
-        title=title,
+        buf, pagesize=A4, leftMargin=1.8 * cm, rightMargin=1.8 * cm,
+        topMargin=1.8 * cm, bottomMargin=1.8 * cm, title=title,
     )
     doc.build(story)
     buf.seek(0)
@@ -324,15 +367,632 @@ def _build_pdf(payload: ExportRequest) -> bytes:
 
 
 # ============================================================
-# 主入口
+# 通用区块模型（章节 / 文档 / 会话 PDF、MD 共用）
+# ============================================================
+
+
+def _blocks_to_md(title: str, meta: List[Tuple[str, str]], blocks: List[Dict[str, Any]]) -> bytes:
+    lines: List[str] = [f"# {title}", ""]
+    for label, value in meta:
+        if value:
+            lines.append(f"- {label}: {value}")
+    lines.append("")
+    for b in blocks:
+        btype = b.get("type")
+        if btype == "head":
+            lines += [f"## {b['text']}", ""]
+        elif btype == "paragraph":
+            lines += [b["text"], ""]
+        elif btype == "bullets":
+            for item in b.get("items", []):
+                lines.append(f"- {item}")
+            lines.append("")
+        elif btype == "citations":
+            lines += ["## 引用来源", ""]
+            for i, c in enumerate(b.get("items", []), 1):
+                lines.append(f"{i}. {_citation_line(c)}")
+            lines.append("")
+    return "\n".join(lines).encode("utf-8")
+
+
+def _blocks_to_pdf(title: str, meta: List[Tuple[str, str]], blocks: List[Dict[str, Any]]) -> bytes:
+    from io import BytesIO
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+
+    font_name = _register_cjk_font()
+    title_style = ParagraphStyle(
+        "wensu-title", fontName=font_name, fontSize=16, leading=22,
+        textColor=colors.HexColor("#173F3E"), spaceAfter=10,
+    )
+    meta_style = ParagraphStyle(
+        "wensu-meta", fontName=font_name, fontSize=9, leading=13,
+        textColor=colors.HexColor("#7E8D89"), spaceAfter=8,
+    )
+    head_style = ParagraphStyle(
+        "wensu-head", fontName=font_name, fontSize=11.5, leading=16,
+        textColor=colors.HexColor("#215A59"), spaceBefore=10, spaceAfter=5,
+    )
+    body_style = ParagraphStyle(
+        "wensu-body", fontName=font_name, fontSize=9.5, leading=15,
+        wordWrap="CJK", textColor=colors.HexColor("#18211F"),
+    )
+    cite_style = ParagraphStyle(
+        "wensu-cite", fontName=font_name, fontSize=9, leading=13.5,
+        wordWrap="CJK", textColor=colors.HexColor("#4B5956"),
+    )
+
+    story: List[Any] = [Paragraph(_xml_escape(title), title_style)]
+    if meta:
+        story.append(Paragraph(
+            "　".join(f"{label}: {value}" for label, value in meta if value), meta_style
+        ))
+
+    for b in blocks:
+        btype = b.get("type")
+        if btype == "head":
+            story.append(Paragraph(_xml_escape(b["text"]), head_style))
+        elif btype == "paragraph":
+            story.append(Paragraph(_xml_escape(b["text"]), body_style))
+        elif btype == "bullets":
+            for item in b.get("items", []):
+                story.append(Paragraph(f"• {_xml_escape(item)}", body_style))
+        elif btype == "citations":
+            rows: List[List[Any]] = []
+            for i, c in enumerate(b.get("items", []), 1):
+                rows.append([
+                    Paragraph(str(i), cite_style),
+                    Paragraph(_xml_escape(_citation_line(c)), cite_style),
+                ])
+            if rows:
+                table = Table(rows, colWidths=[0.9 * cm, 15.2 * cm])
+                table.setStyle(TableStyle([
+                    ("VALIGN", (0, 0), (-1, -1), "top"),
+                    ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E1D6")),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]))
+                story.append(table)
+
+    buf = BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4, leftMargin=1.8 * cm, rightMargin=1.8 * cm,
+        topMargin=1.8 * cm, bottomMargin=1.8 * cm, title=title,
+    )
+    doc.build(story)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+# ============================================================
+# 章节 / 文档摘要：读 SQLite 缓存
+# ============================================================
+
+
+def _load_doc_row(doc_id: str) -> Dict[str, Any]:
+    with session() as conn:
+        row = conn.execute(
+            "SELECT doc_id, doc_name, filename, collection, words, chapters "
+            "FROM documents WHERE doc_id = ?",
+            (doc_id,),
+        ).fetchone()
+    if row is None:
+        raise ExportDataError("文档不存在或已被删除", status=404)
+    return dict(row)
+
+
+def _load_summary(doc_id: str, section_id: str, summary_type: str) -> Optional[Dict[str, Any]]:
+    with session() as conn:
+        row = conn.execute(
+            "SELECT * FROM chapter_summaries "
+            "WHERE doc_id = ? AND section_id = ? AND summary_type = ? "
+            "ORDER BY updated_at DESC LIMIT 1",
+            (doc_id, section_id, summary_type),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _load_chapter_summary_map(doc_id: str) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM chapter_summaries WHERE doc_id = ? AND summary_type = ? "
+            "ORDER BY updated_at DESC",
+            (doc_id, "chapter"),
+        ).fetchall()
+    for row in rows:
+        d = dict(row)
+        if d.get("section_id"):
+            out.setdefault(d["section_id"], d)
+    return out
+
+
+def _summary_citations(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    try:
+        return json.loads(row.get("citations_json") or "[]")
+    except json.JSONDecodeError:
+        return []
+
+
+def _summary_key_points(row: Dict[str, Any]) -> List[str]:
+    try:
+        kps = json.loads(row.get("key_points_json") or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [kp.get("content", "") for kp in kps if kp.get("content")]
+
+
+def _citations_page_label(citations: List[Dict[str, Any]]) -> str:
+    pages = [
+        p for c in citations for p in (c.get("page_start"), c.get("page_end"))
+        if p is not None
+    ]
+    if not pages:
+        return "页码不详"
+    return f"第 {min(pages)}–{max(pages)} 页" if min(pages) != max(pages) else f"第 {min(pages)} 页"
+
+
+def _chapter_blocks(doc: Dict[str, Any], row: Dict[str, Any]) -> Tuple[str, List[Tuple[str, str]], List[Dict[str, Any]]]:
+    citations = _summary_citations(row)
+    title = row.get("title") or "未命名章节"
+    doc_name = doc.get("doc_name") or doc.get("filename") or doc.get("doc_id")
+    meta = [
+        ("文档", doc_name),
+        ("章节", title),
+        ("页码", _citations_page_label(citations)),
+        ("导出时间", _iso_now()),
+    ]
+    blocks: List[Dict[str, Any]] = [
+        {"type": "paragraph", "text": row.get("summary") or "（暂无摘要正文）"},
+    ]
+    points = _summary_key_points(row)
+    if points:
+        blocks.append({"type": "head", "text": "章节要点"})
+        blocks.append({"type": "bullets", "items": points})
+    if citations:
+        blocks.append({"type": "citations", "items": citations})
+    return f"{doc_name}-{title}", meta, blocks
+
+
+def build_chapter_export(payload: ExportRequest) -> Tuple[bytes, str, str]:
+    """kind=chapter：单章摘要 → md / json / pdf。无缓存摘要抛 400。"""
+    if not payload.doc_id or not payload.section_id:
+        raise ExportDataError("导出章节需要提供 doc_id 与 section_id", status=400)
+    doc = _load_doc_row(payload.doc_id)
+    row = _load_summary(payload.doc_id, payload.section_id, "chapter")
+    if row is None:
+        raise ExportDataError("该章节尚未生成摘要，请先在右栏生成", status=400)
+
+    doc_name = doc.get("doc_name") or doc.get("filename") or doc.get("doc_id")
+    file_title, meta, blocks = _chapter_blocks(doc, row)
+    fmt = (payload.format or "md").lower()
+    if fmt not in VALID_FORMATS:
+        raise ValueError(f"不支持的导出格式: {fmt}")
+
+    if fmt == "md":
+        data = _blocks_to_md(file_title, meta, blocks)
+        media = "text/markdown; charset=utf-8"
+    elif fmt == "json":
+        citations = _summary_citations(row)
+        data = json.dumps({
+            "kind": "chapter",
+            "doc_id": doc["doc_id"],
+            "doc_name": doc_name,
+            "section_id": payload.section_id,
+            "title": row.get("title"),
+            "summary": row.get("summary"),
+            "key_points": _summary_key_points(row),
+            "citations": citations,
+            "generated_at": _iso_now(),
+        }, ensure_ascii=False, indent=2).encode("utf-8")
+        media = "application/json; charset=utf-8"
+    else:
+        data = _blocks_to_pdf(file_title, meta, blocks)
+        media = "application/pdf"
+
+    filename = f"{_safe_base(file_title, 'chapter')}_{_stamp()}.{fmt}"
+    return data, filename, media
+
+
+def _flatten_chapters(tree: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+
+    def walk(nodes: List[Dict[str, Any]]) -> None:
+        for n in nodes:
+            out.append({
+                "section_id": n.get("section_id") or n.get("id"),
+                "title": n.get("title") or "未命名章节",
+                "page_start": n.get("page_start"),
+                "page_end": n.get("page_end"),
+                "char_count": n.get("char_count") or 0,
+                "children": n.get("children") or [],
+            })
+            walk(n.get("children") or [])
+
+    walk(tree)
+    return out
+
+
+def build_document_export(
+    payload: ExportRequest,
+    chapters: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[bytes, str, str]:
+    """kind=document：全文摘要 + 章节清单（标题 / 页码 / 字数 / 是否有摘要）。
+
+    全文摘要缓存可缺省；章节清单来自章节树（路由层从 section_index 取入）。
+    文档不存在抛 404。
+    """
+    if not payload.doc_id:
+        raise ExportDataError("导出文档需要提供 doc_id", status=400)
+    doc = _load_doc_row(payload.doc_id)
+    doc_name = doc.get("doc_name") or doc.get("filename") or doc.get("doc_id")
+    doc_summary = _load_summary(payload.doc_id, "", "document")
+    chapter_map = _load_chapter_summary_map(payload.doc_id)
+    flat = _flatten_chapters(chapters or [])
+
+    fmt = (payload.format or "md").lower()
+    if fmt not in VALID_FORMATS:
+        raise ValueError(f"不支持的导出格式: {fmt}")
+
+    summary_text = (doc_summary or {}).get("summary") or "（该文档尚未生成全文摘要）"
+    summary_points = _summary_key_points(doc_summary) if doc_summary else []
+    meta = [
+        ("文档", doc_name),
+        ("章节数", str(len(flat))),
+        ("导出时间", _iso_now()),
+    ]
+
+    if fmt == "json":
+        items = [{
+            "section_id": c["section_id"],
+            "title": c["title"],
+            "page_start": c["page_start"],
+            "page_end": c["page_end"],
+            "char_count": c["char_count"],
+            "has_summary": c["section_id"] in chapter_map,
+        } for c in flat]
+        data = json.dumps({
+            "kind": "document",
+            "doc_id": doc["doc_id"],
+            "doc_name": doc_name,
+            "summary": summary_text,
+            "key_points": summary_points,
+            "chapters": items,
+            "generated_at": _iso_now(),
+        }, ensure_ascii=False, indent=2).encode("utf-8")
+        media = "application/json; charset=utf-8"
+    else:
+        blocks: List[Dict[str, Any]] = [
+            {"type": "head", "text": "全文摘要"},
+            {"type": "paragraph", "text": summary_text},
+        ]
+        if summary_points:
+            blocks.append({"type": "bullets", "items": summary_points})
+        blocks.append({"type": "head", "text": f"章节清单（{len(flat)} 章）"})
+        for c in flat:
+            page = _page_label({"page_start": c["page_start"], "page_end": c["page_end"]})
+            has = "有摘要" if c["section_id"] in chapter_map else "无摘要"
+            words = c["char_count"] or 0
+            blocks.append({
+                "type": "bullets",
+                "items": [f"{c['title']}｜{page}｜约 {words} 字｜{has}"],
+            })
+        if fmt == "md":
+            data = _blocks_to_md(doc_name, meta, blocks)
+            media = "text/markdown; charset=utf-8"
+        else:
+            data = _blocks_to_pdf(doc_name, meta, blocks)
+            media = "application/pdf"
+
+    filename = f"{_safe_base(doc_name, 'document')}_{_stamp()}.{fmt}"
+    return data, filename, media
+
+
+# ============================================================
+# 会话历史打包（E-06）
+# ============================================================
+
+
+def _parse_json(raw: Optional[str]) -> Any:
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
+def _serialize_message(msg: Dict[str, Any], include: Any) -> Dict[str, Any]:
+    """单条消息按 include 裁剪；segments 映射 REQUEST / THINK / RESPONSE /
+    VERIFICATION / CITATION 片段，关闭对应开关即不出现在产物中。"""
+    role = msg.get("role")
+    content = msg.get("content") or ""
+    out: Dict[str, Any] = {
+        "turn_index": msg.get("turn_index"),
+        "role": role,
+        "content": content,
+    }
+    segments: List[Dict[str, Any]] = []
+
+    meta_raw = _parse_json(msg.get("retrieval_meta_json")) or {}
+    retrieval = meta_raw.get("retrieval")
+    verification = meta_raw.get("verification")
+    citations = _parse_json(msg.get("citations_json")) or []
+
+    if role == "user":
+        segments.append({"type": "REQUEST", "content": content})
+    else:
+        segments.append({"type": "RESPONSE", "content": content})
+        if include.retrieval and retrieval:
+            out["retrieval"] = retrieval
+            segments.append({"type": "THINK", "retrieval": retrieval})
+        if include.verification and verification:
+            out["verification"] = verification
+            segments.append({"type": "VERIFICATION", "verification": verification})
+        if include.citations and citations:
+            out["citations"] = citations
+            segments.append({"type": "CITATION", "citations": citations})
+        if include.metadata:
+            out["metadata"] = {
+                "model": msg.get("model"),
+                "latency_ms": msg.get("latency_ms"),
+                "first_token_ms": msg.get("first_token_ms"),
+            }
+    out["segments"] = segments
+    return out
+
+
+def _load_conversations(
+    scope: str, ids: List[str], query: Optional[str]
+) -> List[Dict[str, Any]]:
+    # 空 id 清单直接返回，避免拼出 IN () 这类非法 SQL
+    if scope in ("selected", "current") and not ids:
+        return []
+    where: List[str] = []
+    params: List[Any] = []
+    if scope == "selected":
+        where.append(f"c.id IN ({','.join('?' for _ in ids)})")
+        params.extend(ids)
+    elif scope == "current":
+        where.append("c.id = ?")
+        params.append(ids[0])
+    if query:
+        where.append("(c.title LIKE ? OR EXISTS (SELECT 1 FROM messages m "
+                     "WHERE m.conversation_id = c.id AND m.content LIKE ?))")
+        params.extend([f"%{query}%", f"%{query}%"])
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+    with session() as conn:
+        rows = conn.execute(
+            f"SELECT c.*, "
+            f"(SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count, "
+            f"(SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id "
+            f" AND m.citations_json IS NOT NULL AND m.citations_json != '[]') AS citation_count "
+            f"FROM conversations c {where_sql} "
+            f"ORDER BY c.pinned DESC, c.updated_at DESC",
+            params,
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _load_messages(conv_id: str, include: Any) -> List[Dict[str, Any]]:
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY turn_index ASC",
+            (conv_id,),
+        ).fetchall()
+    return [_serialize_message(dict(r), include) for r in rows]
+
+
+def _session_payload(conv: Dict[str, Any], include: Any) -> Dict[str, Any]:
+    messages = _load_messages(conv["id"], include)
+    return {
+        "conversation_id": conv["id"],
+        "title": conv.get("title") or "新对话",
+        "collection": conv.get("collection") or "",
+        "created_at": conv.get("created_at"),
+        "updated_at": conv.get("updated_at"),
+        "message_count": conv.get("message_count") or 0,
+        "citation_count": conv.get("citation_count") or 0,
+        "messages": messages,
+    }
+
+
+def _session_md(session: Dict[str, Any], include: Any) -> str:
+    lines: List[str] = [f"# {session['title']}", ""]
+    lines += [
+        f"- 会话: {session['conversation_id']}",
+        f"- 知识库: {session['collection']}",
+        f"- 更新时间: {session['updated_at']}",
+        "",
+    ]
+    for msg in session["messages"]:
+        if msg["role"] == "user":
+            lines += ["## 【问】", msg["content"], ""]
+        else:
+            lines += ["## 【答】", msg["content"], ""]
+            if include.metadata and msg.get("metadata"):
+                meta = msg["metadata"]
+                bits = [f"{k}: {v}" for k, v in meta.items() if v is not None]
+                if bits:
+                    lines.append(f"- 运行信息：{', '.join(bits)}")
+            if msg.get("citations"):
+                lines.append("**引用来源:**")
+                for i, c in enumerate(msg["citations"], 1):
+                    lines.append(f"{i}. {_citation_line(c)}")
+                lines.append("")
+    return "\n".join(lines)
+
+
+def _session_pdf(session: Dict[str, Any], include: Any) -> bytes:
+    meta = [
+        ("会话", session["conversation_id"]),
+        ("知识库", session["collection"]),
+        ("更新时间", session["updated_at"]),
+    ]
+    blocks: List[Dict[str, Any]] = []
+    for msg in session["messages"]:
+        if msg["role"] == "user":
+            blocks += [
+                {"type": "head", "text": "【问】"},
+                {"type": "paragraph", "text": msg["content"]},
+            ]
+        else:
+            blocks += [
+                {"type": "head", "text": "【答】"},
+                {"type": "paragraph", "text": msg["content"]},
+            ]
+            if msg.get("citations"):
+                blocks.append({"type": "citations", "items": msg["citations"]})
+    return _blocks_to_pdf(session["title"], meta, blocks)
+
+
+def _zip_pack(
+    entries: List[Tuple[str, bytes]],
+    archive_name: str,
+) -> Tuple[bytes, str, str]:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for arcname, data in entries:
+            # 杜绝绝对路径 / 盘符 / 上级目录进入 zip
+            arcname = arcname.replace("\\", "/").lstrip("/")
+            parts = [p for p in arcname.split("/") if p not in ("", ".")]
+            parts = [p for p in parts if p not in ("..",)]
+            zf.writestr("/".join(parts), data)
+    buf.seek(0)
+    return buf.getvalue(), archive_name, "application/zip"
+
+
+def build_conversation_export(
+    req: Any,
+) -> Tuple[bytes, str, str]:
+    """会话历史打包导出。
+
+    - json：始终打成 ZIP（manifest / user / index / chat_sessions/*.json）；
+    - markdown：单会话直接回 .md，多会话打成 ZIP；
+    - pdf：单会话直接回 .pdf，多会话打成 ZIP。
+    """
+    include = req.include
+    fmt = req.format
+    if fmt not in CONV_FORMATS:
+        raise ValueError(f"不支持的导出格式: {fmt}")
+
+    flt = req.filter
+    query = flt.query if flt else None
+    conversations = _load_conversations(req.scope, req.conversation_ids, query)
+    if not conversations:
+        raise ExportDataError("当前范围下没有可导出的会话记录", status=400)
+
+    sessions = [_session_payload(c, include) for c in conversations]
+    total_messages = sum(s["message_count"] for s in sessions)
+    stamp = _stamp()
+
+    index = [
+        {
+            "conversation_id": s["conversation_id"],
+            "title": s["title"],
+            "message_count": s["message_count"],
+            "citation_count": s["citation_count"],
+            "file": f"chat_sessions/{_safe_path_id(s['conversation_id'])}.{_conv_file_ext(fmt)}",
+        }
+        for s in sessions
+    ]
+    manifest = {
+        "export_format_version": 3,
+        "kind": "conversations",
+        "exported_at": _iso_now(),
+        "scope": req.scope,
+        "format": fmt,
+        "include": include.model_dump(),
+        "conversation_count": len(sessions),
+        "total_messages": total_messages,
+        "sessions": index,
+    }
+    user_json = {"user_id": "local", "exported_at": _iso_now()}
+
+    single = len(sessions) == 1
+    if fmt == "json" or not single:
+        # 打包 ZIP
+        ext = "zip"
+        entries: List[Tuple[str, bytes]] = [
+            ("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")),
+            ("user.json", json.dumps(user_json, ensure_ascii=False, indent=2).encode("utf-8")),
+            ("chat_session_index.json", json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8")),
+        ]
+        for s in sessions:
+            safe = _safe_path_id(s["conversation_id"])
+            if fmt == "json":
+                entries.append((
+                    f"chat_sessions/{safe}.json",
+                    json.dumps(s, ensure_ascii=False, indent=2).encode("utf-8"),
+                ))
+            elif fmt == "markdown":
+                entries.append((
+                    f"chat_sessions/{safe}.md",
+                    _session_md(s, include).encode("utf-8"),
+                ))
+            else:
+                entries.append((
+                    f"chat_sessions/{safe}.pdf",
+                    _session_pdf(s, include),
+                ))
+        archive = f"wensu_export_{stamp}.{ext}"
+        return _zip_pack(entries, archive)
+
+    # 单会话直接回原格式
+    s = sessions[0]
+    if fmt == "markdown":
+        data = _session_md(s, include).encode("utf-8")
+        return data, f"{_safe_base(s['title'], 'qa')}_{stamp}.md", "text/markdown; charset=utf-8"
+    data = _session_pdf(s, include)
+    return data, f"{_safe_base(s['title'], 'qa')}_{stamp}.pdf", "application/pdf"
+
+
+def _conv_file_ext(fmt: str) -> str:
+    return {"json": "json", "markdown": "md", "pdf": "pdf"}[fmt]
+
+
+def preview_conversations(
+    scope: str, current_id: Optional[str], ids: List[str]
+) -> Dict[str, Any]:
+    """弹窗预览：真实会话清单（id 前 8 位 + 消息数 + 引用数）+ 粗估体积。"""
+    conversations = _load_conversations(
+        scope, ids if scope == "selected" else ([current_id] if scope == "current" else []), None
+    )
+    items = [
+        {
+            "conversation_id": c["id"],
+            "title": c.get("title") or "新对话",
+            "message_count": c.get("message_count") or 0,
+            "citation_count": c.get("citation_count") or 0,
+            "updated_at": c.get("updated_at"),
+        }
+        for c in conversations
+    ]
+    total_messages = sum(i["message_count"] for i in items)
+    # 粗估：每条消息约 6KB（契约 §E-05），前端显示「约」
+    estimated_kb = round(total_messages * 6 / 1024, 1)
+    return {"items": items, "total": len(items), "estimated_kb": estimated_kb}
+
+
+# ============================================================
+# 主入口（qa / compare 既有行为不变；chapter / document 走新分支）
 # ============================================================
 
 
 def build_export(payload: ExportRequest) -> Tuple[bytes, str, str]:
     """按格式打包导出，返回 ``(bytes, filename, media_type)``。
 
-    格式非法抛 ``ValueError``；文件名带时间戳。
+    格式非法抛 ``ValueError``；章节 / 文档缺数据抛 :class:`ExportDataError`。
     """
+    if payload.kind in ("chapter", "document"):
+        if payload.kind == "chapter":
+            return build_chapter_export(payload)
+        return build_document_export(payload)
+
     fmt = (payload.format or "").lower()
     if fmt not in VALID_FORMATS:
         raise ValueError(f"不支持的导出格式: {fmt}")

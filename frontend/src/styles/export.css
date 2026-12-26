@@ -1,0 +1,47 @@
+/* 导出弹窗（EXP 域）：补充控件态与预览 / 错误提示样式，基线类名复用 globals.css */
+
+/* 不可选范围：置灰且不可点击 */
+.opt.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.opt.disabled .cbx {
+  cursor: not-allowed;
+}
+
+/* 预览区底部分隔线与元信息 */
+.export-divider {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  margin: 12px 0 10px;
+}
+
+.export-meta {
+  font-size: 10.5px;
+  color: rgba(220, 232, 230, 0.55);
+  line-height: 1.8;
+}
+
+.export-file {
+  color: #ead9ae;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+/* 导出失败提示：留在底部操作区，不关闭弹窗 */
+.export-error {
+  font-size: 11px;
+  color: #e5716b;
+  margin-right: auto;
+  line-height: 1.5;
+}
+
+/* 忙碌 / 禁用按钮 */
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn.primary:disabled {
+  opacity: 0.6;
+}
