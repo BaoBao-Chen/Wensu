@@ -69,3 +69,7 @@ backend/data/*.log.err
 # ---- 可比性缓存运行产物（质心二进制 / 命中统计），快照入库作为可复用资产 ----
 backend/data/comparability/centroids/
 backend/data/comparability/cache_stats.json
+
+# ---- P7 补题过程的中间产物（本地临时，不入库）----
+backend/eval/datasets/_p7_work/
+backend/eval/_verify_ocr_cache.py
