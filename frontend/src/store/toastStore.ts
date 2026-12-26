@@ -24,7 +24,7 @@ export const useToastStore = create<ToastState>((set) => ({
     set((s) => ({ items: [...s.items, { id, kind, text }] }))
     window.setTimeout(() => {
       set((s) => ({ items: s.items.filter((t) => t.id !== id) }))
-    }, 2600)
+    }, 4000)
   },
   dismiss: (id) => set((s) => ({ items: s.items.filter((t) => t.id !== id) })),
 }))

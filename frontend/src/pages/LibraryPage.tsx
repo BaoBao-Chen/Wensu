@@ -32,7 +32,7 @@ import {
   useTriggerOcr,
 } from '@/api/queries'
 import { streamOcrJob, triggerOcr } from '@/api/ocr'
-import { API_BASE } from '@/api/http'
+import { API_BASE, request } from '@/api/http'
 import {
   cancelJob,
   exportChapter,
@@ -125,13 +125,30 @@ export function LibraryPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const location = useLocation()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
 
+  // Q-12：页码进 URL（?page=），刷新 / 前进后退都保持同一页；越界由后端 total 纠正
+  const pageFromUrl = Math.max(1, Number(searchParams.get('page') ?? '1') || 1)
   const [seg, setSeg] = useState(0)
   const [keyword, setKeyword] = useState('')
-  const [page, setPage] = useState(1)
+  const [page, setPage] = useState(pageFromUrl)
   const [order, setOrder] = useState<'asc' | 'desc'>('desc')
   const [view, setView] = useState<'grid' | 'list'>('list')
+  /** Q-08：从 ⌘K 命中文档跳进来时，高亮 + 滚动到该卡片 */
+  const [flashDocId, setFlashDocId] = useState<string | null>(null)
+
+  const gotoPage = (next: number) => {
+    setPage(next)
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev)
+        if (next <= 1) params.delete('page')
+        else params.set('page', String(next))
+        return params
+      },
+      { replace: true },
+    )
+  }
 
   const selectedDocId = useUiStore((s) => s.selectedDocId)
   const selectDoc = useUiStore((s) => s.selectDoc)
@@ -207,6 +224,48 @@ export function LibraryPage() {
     intent?: string
   }
   const stateConsumed = useRef(false)
+
+  /**
+   * Q-08：定位到指定文档 —— ⌘K 搜到的文档可能在别的分页里，
+   * 先按当前排序把全量列表扫一遍算出它落在第几页，再翻页；
+   * 选中与高亮等目标页数据渲染完成后再做（见下面 pendingLocateRef 的 effect）。
+   */
+  const pendingLocateRef = useRef<string | null>(null)
+  const locateDocument = async (docId: string) => {
+    setSeg(0)
+    setKeyword('')
+    pendingLocateRef.current = docId
+    try {
+      const collected: DocumentSummary[] = []
+      let totalCount = 0
+      for (let p = 1; p <= 30; p += 1) {
+        const res = await request<{ items: DocumentSummary[]; total: number }>('/documents', {
+          query: { page: p, page_size: 100, order },
+        })
+        const items = res.items ?? []
+        collected.push(...items)
+        totalCount = res.total ?? collected.length
+        if (items.length === 0 || collected.length >= totalCount) break
+      }
+      const idx = collected.findIndex((d) => d.doc_id === docId)
+      const target = idx >= 0 ? Math.floor(idx / PAGE_SIZE) + 1 : 1
+      setPage(target)
+      // 一次写入同时落页码 + 消费掉 ?doc=（分两次改会把 doc 又写回地址栏）
+      setSearchParams(
+        (prev) => {
+          const params = new URLSearchParams(prev)
+          params.delete('doc')
+          if (target <= 1) params.delete('page')
+          else params.set('page', String(target))
+          return params
+        },
+        { replace: true },
+      )
+    } catch {
+      // 定位失败不阻断：目标文档可能已在当前页，下面照样按 id 找卡片
+    }
+  }
+
   useEffect(() => {
     if (stateConsumed.current) return
     stateConsumed.current = true
@@ -217,19 +276,54 @@ export function LibraryPage() {
     if (state.focus === 'chapters') {
       window.setTimeout(() => panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80)
     }
-    const docParam = searchParams.get('doc')
-    if (docParam) selectDoc(docParam)
-    // 用完清掉 state，避免刷新重复触发
-    navigate('/library', { replace: true, state: {} })
+    // 用完清掉 state，避免刷新重复触发；?doc= 由下面的专用 effect 统一处理
+    navigate({ pathname: '/library', search: searchParams.toString() }, { replace: true, state: {} })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 当前选中项不在列表中时，默认选中第一篇（优先已解析）
+  /**
+   * Q-08：⌘K 命中文档后跳的是 /library?doc=xxx。
+   * 如果用户本来就在文档库页，组件不会重新挂载，上面的首帧 effect 不会跑，
+   * 所以这里专门盯 ?doc= 参数，出现一次就定位一次（并立刻把参数消费掉）。
+   */
+  const lastLocatedRef = useRef<string | null>(null)
   useEffect(() => {
-    if (docs.length === 0 || selected) return
+    const docParam = searchParams.get('doc')
+    if (!docParam || lastLocatedRef.current === docParam) return
+    lastLocatedRef.current = docParam
+    void locateDocument(docParam)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
+
+  // Q-08：目标页渲染出来后选中 + 高亮（与"默认选中第一篇"合并成同一个 effect，
+// 否则两个 effect 抢着改 selectedDocId，高亮的文档会被默认选中顶掉）
+  useEffect(() => {
+    if (docs.length === 0) return
+    const target = pendingLocateRef.current
+    if (target) {
+      if (!docs.some((d) => d.doc_id === target)) return // 还没翻到那一页
+      pendingLocateRef.current = null
+      selectDoc(target)
+      setFlashDocId(target)
+      return
+    }
+    if (selected) return
     const firstIndexed = docs.find((d) => d.status === 'indexed') ?? docs[0]
     selectDoc(firstIndexed.doc_id)
   }, [docs, selected, selectDoc])
+
+  useEffect(() => {
+    if (!flashDocId) return
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-doc-id="${flashDocId}"]`)
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 120)
+    const clearTimer = window.setTimeout(() => setFlashDocId(null), 5000)
+    return () => {
+      window.clearTimeout(scrollTimer)
+      window.clearTimeout(clearTimer)
+    }
+  }, [flashDocId, docs])
 
   // 切换文档时中断未结束的摘要流
   useEffect(() => {
@@ -267,10 +361,13 @@ export function LibraryPage() {
           if (frame.event === 'stage' && !stageRefreshed) {
             stageRefreshed = true
             void queryClient.invalidateQueries({ queryKey: ['documents'] })
+            // Q-10：上传/解析一进阶段就刷新头部统计，避免「传完了数字还是旧的」
+            void queryClient.invalidateQueries({ queryKey: ['stats'] })
           }
           if (frame.event === 'done' || frame.event === 'error' || frame.event === 'cancelled') {
             void queryClient.invalidateQueries({ queryKey: ['documents'] })
             void queryClient.invalidateQueries({ queryKey: ['documents', 'ocr-status'] })
+            void queryClient.invalidateQueries({ queryKey: ['stats'] })
           }
         },
         onError: (err: Error) =>
@@ -326,6 +423,9 @@ export function LibraryPage() {
     if (ok.length === 0) return
     try {
       const handles = await uploadDocuments(ok)
+      // Q-10：受理成功即刷新列表与头部统计（此时 documents 行已落库）
+      void queryClient.invalidateQueries({ queryKey: ['documents'] })
+      void queryClient.invalidateQueries({ queryKey: ['stats'] })
       handles.forEach((h, i) => {
         const filename = h.filename ?? ok[i]?.name ?? '未命名文档'
         if (!h.job_id || h.status === 'failed') {
@@ -432,8 +532,9 @@ export function LibraryPage() {
       {
         onSuccess: () => {
           // 删除后空页回落上一页（L-13）
-          if (docs.length === 1 && page > 1) setPage((p) => p - 1)
+          if (docs.length === 1 && page > 1) gotoPage(page - 1)
           void queryClient.invalidateQueries({ queryKey: ['documents'] })
+          void queryClient.invalidateQueries({ queryKey: ['stats'] })
         },
       },
     )
@@ -603,10 +704,19 @@ export function LibraryPage() {
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn" onClick={() => void onRebuild()}>
-            <RefreshCw size={16} />
-            重建索引
-          </button>
+          {/* Q-11：重建索引是重活（重跑向量化），先两次确认再执行 */}
+          <ConfirmButton
+            className="btn"
+            title="重建索引：对全部已解析文档重跑切块与向量化，耗时较长"
+            label={
+              <>
+                <RefreshCw size={16} />
+                重建索引
+              </>
+            }
+            confirmLabel="确认重建（较慢）"
+            onConfirm={() => void onRebuild()}
+          />
           <button className="btn primary" onClick={() => fileRef.current?.click()}>
             <Upload size={16} />
             批量上传
@@ -725,7 +835,7 @@ export function LibraryPage() {
               className={seg === i ? 'on' : ''}
               onClick={() => {
                 setSeg(i)
-                setPage(1)
+                gotoPage(1)
               }}
             >
               {s.label}
@@ -739,7 +849,7 @@ export function LibraryPage() {
             value={keyword}
             onChange={(e) => {
               setKeyword(e.target.value)
-              setPage(1)
+              gotoPage(1)
             }}
           />
         </div>
@@ -807,7 +917,11 @@ export function LibraryPage() {
             return (
               <div
                 key={doc.doc_id}
-                className={`doc-card ${selectedDocId === doc.doc_id ? 'on' : ''}${compared ? ' compared' : ''}`}
+                data-doc-id={doc.doc_id}
+                data-doc-name={doc.doc_name}
+                className={`doc-card ${selectedDocId === doc.doc_id ? 'on' : ''}${compared ? ' compared' : ''}${
+                  flashDocId === doc.doc_id ? ' flash' : ''
+                }`}
                 onClick={() => selectDoc(doc.doc_id)}
               >
                 <div className={`doc-ico ${doc.file_type === 'docx' ? 'word' : ''}`}>
@@ -833,8 +947,20 @@ export function LibraryPage() {
                   ) : (
                     <div
                       className="doc-title rename-target"
-                      title="点击改名"
-                      onDoubleClick={() => startRename(doc)}
+                      role="button"
+                      tabIndex={0}
+                      title="双击改名（Enter 保存 / Esc 取消）"
+                      aria-label={`双击改名：${doc.doc_name}`}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation()
+                        startRename(doc)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'F2') {
+                          e.preventDefault()
+                          startRename(doc)
+                        }
+                      }}
                     >
                       {doc.doc_name}
                     </div>
@@ -957,19 +1083,35 @@ export function LibraryPage() {
           })}
 
           {!isError && !isLoading && docs.length > 0 && (
-            <div className="pager">
+            <nav className="pager" role="navigation" aria-label="文档分页">
               <span className="pager-count">共 {total} 篇</span>
               <span className="pager-spacer" />
-              <button disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+              <button
+                type="button"
+                aria-label="上一页"
+                disabled={page <= 1}
+                onClick={() => gotoPage(Math.max(1, page - 1))}
+              >
                 上一页
               </button>
-              <button className="pager-page" disabled>
+              <span
+                className="pager-page"
+                role="status"
+                aria-live="polite"
+                aria-label={`第 ${page} 页，共 ${totalPages} 页`}
+              >
                 {page} / {totalPages}
-              </button>
-              <button disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+              </span>
+              <button
+                type="button"
+                aria-label="下一页"
+                disabled={page >= totalPages}
+                onClick={() => gotoPage(Math.min(totalPages, page + 1))}
+              >
                 下一页
               </button>
-            </div>
+              <span className="pager-hint">页码已记在地址栏，刷新不变</span>
+            </nav>
           )}
         </div>
 

@@ -610,6 +610,65 @@ def append_message(
     return _message_row_to_dict(row)
 
 
+def replace_message(
+    conversation_id: str,
+    message_id: str,
+    content: str,
+    citations: Any = None,
+    retrieval: Optional[dict] = None,
+    no_context: bool = False,
+    latency_ms: Optional[int] = None,
+    first_token_ms: Optional[int] = None,
+) -> Optional[dict]:
+    """原地覆盖一条 assistant 消息（Q-02 重新生成）。
+
+    不新增 turn、不动 ``turn_index``、不动配对 user 消息，因此会话里
+    不会出现"同一问题多组问答"。``feedback`` 归零（旧评价针对旧答案）。
+
+    Returns:
+        更新后的消息字典；消息不存在 / 不属于该会话时返回 ``None``
+        （调用方回退为追加一轮，保证不丢内容）。
+    """
+    citations_json = (
+        json.dumps(_normalize_citations(citations), ensure_ascii=False)
+        if citations
+        else None
+    )
+    retrieval_json = (
+        json.dumps(retrieval, ensure_ascii=False) if retrieval is not None else None
+    )
+    now = utc_now()
+    with session() as conn:
+        row = conn.execute(
+            "SELECT * FROM messages WHERE id = ? AND conversation_id = ?",
+            (message_id, conversation_id),
+        ).fetchone()
+        if row is None or row["role"] != "assistant":
+            return None
+        conn.execute(
+            "UPDATE messages SET content = ?, citations_json = ?, "
+            "retrieval_meta_json = ?, no_context = ?, latency_ms = ?, "
+            "first_token_ms = ?, feedback = 0, feedback_at = NULL WHERE id = ?",
+            (
+                content,
+                citations_json,
+                retrieval_json,
+                1 if no_context else 0,
+                latency_ms,
+                first_token_ms,
+                message_id,
+            ),
+        )
+        conn.execute(
+            "UPDATE conversations SET updated_at = ? WHERE id = ?",
+            (now, conversation_id),
+        )
+        updated = conn.execute(
+            "SELECT * FROM messages WHERE id = ?", (message_id,)
+        ).fetchone()
+    return _message_row_to_dict(updated)
+
+
 def record_turn(
     question: str,
     answer: str,

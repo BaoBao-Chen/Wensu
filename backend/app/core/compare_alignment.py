@@ -6,8 +6,9 @@
   ``conclusion``（结论互证）；权重 0.30 / 0.20 / 0.20 / 0.30；
 - 语义分项复用 ``topic_cosine_score``（向量余弦），术语分项复用 ``term_overlap_score``
   （字符 2-gram Jaccard）；嵌入向量**一次批量**生成，不逐对调用 embed；
-- 某分项在任一文档上没有文本信号 → 该分项置 ``None``，参与加权的剩余分项权重重归一化；
-  全部缺失时 ``overall=None``（前端显「—」，不允许显 0%）；
+- 某分项在任一文档上没有文本信号 → 先用该文档**全文抽取文本**兜底再算；仍缺才置
+  ``None``，参与加权的剩余分项权重重归一化；全部缺失时 ``overall=None``
+  （前端显「—」，不允许显 0%）；
 - 本模块不读配置、不触网，embedder 由上层注入；注入缺失或嵌入失败时语义分项降级为 None。
 """
 from __future__ import annotations
@@ -103,11 +104,25 @@ def _cosine_component(
     docs: List[str],
     pools: Dict[str, List[str]],
     embedder: Any,
+    fallback_pools: Optional[Dict[str, List[str]]] = None,
 ) -> Optional[float]:
-    """语义分项：逐对余弦，再平均。任一文档无文本信号 → None。"""
-    if any(not pools.get(d) for d in docs):
-        return None
-    vectors = _embed_pools(pools, embedder)
+    """语义分项：逐对余弦，再平均。
+
+    任一文档在该分项上没有文本信号时（LLM 自动发现的维度名往往不落在四个分项
+    关键词桶里，容易出现"整列无文本"），退回 ``fallback_pools``（该文档全部抽取
+    文本）再算一次——仍缺才返回 None。
+
+    Q-14 背景：此前只要某分项任一文档无文本就整项 None，四个分项里只剩"术语一致"
+    （中文 2-gram Jaccard 天然很低）参与加权，总体对齐度被压成 2%，与"两篇同类
+    论文"的直觉严重不符，且同一对文档两次结果不稳定。改用全文语义兜底后，
+    总体对齐度回到"片段级语义相似度"本来的量级。
+    """
+    left_pools = pools
+    if any(not left_pools.get(d) for d in docs):
+        if fallback_pools is None or any(not fallback_pools.get(d) for d in docs):
+            return None
+        left_pools = fallback_pools
+    vectors = _embed_pools(left_pools, embedder)
     if any(vectors.get(d) is None for d in docs):
         return None
     pairs: List[Optional[float]] = []
@@ -155,13 +170,17 @@ def compute_alignment(
     }
 
     if len(doc_ids) >= 2:
-        components["terminology"] = _overlap_component(
-            doc_ids, pools[_TERMINOLOGY_KEY]
+        # 全文兜底池：该文档所有 found=True 单元格文本（terminology 桶即全量池）
+        fallback = pools[_TERMINOLOGY_KEY]
+        components["terminology"] = _overlap_component(doc_ids, fallback)
+        components["method"] = _cosine_component(
+            doc_ids, pools["method"], embedder, fallback
         )
-        components["method"] = _cosine_component(doc_ids, pools["method"], embedder)
-        components["metric"] = _cosine_component(doc_ids, pools["metric"], embedder)
+        components["metric"] = _cosine_component(
+            doc_ids, pools["metric"], embedder, fallback
+        )
         components["conclusion"] = _cosine_component(
-            doc_ids, pools["conclusion"], embedder
+            doc_ids, pools["conclusion"], embedder, fallback
         )
 
     # 缺失分项剔除，剩余权重重归一化

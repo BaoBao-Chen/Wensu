@@ -423,11 +423,16 @@ class CompareService:
         question: Optional[str] = None,
         collection: Optional[str] = None,
         dimensions: Optional[List[str]] = None,
+        force: bool = False,
     ) -> Dict[str, Any]:
         """逐文档返回本题下的证据片段列表、回答摘要与跨文档差异点。
 
         与 :meth:`compare` 的隔离口径一致：每篇文档独立向量检索（``where=doc_id``），
         证据按向量相似度门槛过滤；无证据的文档 ``found=false`` 并给明确空态摘要。
+
+        Q-14 可复现：``force=False``（默认）时，若库里已有「文档集合 + 维度 + 题面」完全
+        相同的对比，直接回读那条记录，保证同一输入两次对比的对齐度/差异数一字不差；
+        ``force=True`` 才重跑（会重新调模型，结果可能不同）。
         """
         settings = get_settings()
         collection = collection or settings.default_collection
@@ -446,6 +451,14 @@ class CompareService:
         missing = [d for d in docs if d not in known]
         if missing:
             raise DocumentNotFoundError(f"文档不存在: {', '.join(missing)}")
+
+        # Q-14：同输入直接复用上次结果（可复现），除非显式 force=True
+        if not force:
+            reused = self._find_reusable(docs, dims, question)
+            if reused is not None:
+                logger.info(f"对比复用历史结果: {reused.get('id')}")
+                reused["reused"] = True
+                return reused
 
         with ThreadPoolExecutor(max_workers=min(max(len(docs), 1), 8)) as pool:
             retrieved = list(
@@ -1266,6 +1279,47 @@ class CompareService:
     # ============================================================
     # 持久化（comparisons 表，由 app/db.py 建表）
     # ============================================================
+
+    def _find_reusable(
+        self,
+        docs: List[str],
+        dims: List[str],
+        question: Optional[str],
+    ) -> Optional[Dict[str, Any]]:
+        """Q-14：找「同文档集合 + 同维度集合 + 同题面」的最近一次对比结果。
+
+        集合按无序比较（勾选顺序不同也算同一次输入），题面按去空白后全等比较。
+        命中则返回详情结构（与 ``get_comparison`` 一致），调用方直接回读，保证
+        同一输入两次对比的对齐度与差异数完全一致。
+        """
+        db.init_db(self._db_path)
+        target_docs = sorted(set(docs))
+        target_dims = sorted(set(dims))
+        norm_q = (question or "").strip()
+        try:
+            with db.session(self._db_path) as conn:
+                rows = conn.execute(
+                    "SELECT id, doc_ids_json, dimensions_json, question FROM comparisons "
+                    "ORDER BY created_at DESC LIMIT 200"
+                ).fetchall()
+        except Exception as exc:  # pragma: no cover - 缓存不可用不影响主流程
+            logger.warning(f"对比复用查询失败: {exc}")
+            return None
+        for row in rows:
+            try:
+                row_docs = sorted(set(json.loads(row["doc_ids_json"] or "[]")))
+                row_dims = sorted(set(json.loads(row["dimensions_json"] or "[]")))
+            except Exception:  # pragma: no cover - 脏数据跳过
+                continue
+            if row_docs != target_docs or row_dims != target_dims:
+                continue
+            if (row["question"] or "").strip() != norm_q:
+                continue
+            try:
+                return self.get_comparison(row["id"])
+            except Exception:  # pragma: no cover - 该条读取失败则继续找下一条
+                continue
+        return None
 
     def _save(
         self,

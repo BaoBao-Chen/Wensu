@@ -187,10 +187,12 @@ def _resolve_conversation_id(
 
     解析顺序：
     1. 传了 ``conversation_id`` → 校验存在性后直接使用；
-    2. 未传 → 同一 ``session_key`` 在复用窗口内取最近会话（同一 collection）；
-    3. 仍未命中 → 同一客户端重复问同一句、或窗口内已有"同一句的单轮会话"，
+    2. ``new_conversation=True``（前端 /chat/new 首问）→ **直接新建**，跳过复用与去重
+       （Q-01：新对话不得并进上一条会话）；
+    3. 未传 → 同一 ``session_key`` 在复用窗口内取最近会话（同一 collection）；
+    4. 仍未命中 → 同一客户端重复问同一句、或窗口内已有"同一句的单轮会话"，
        直接复用那条会话（避免侧栏并排出两条同名会话）；
-    4. 仍未命中 → 新建会话并落 ``session_key``。
+    5. 仍未命中 → 新建会话并落 ``session_key``。
 
     任何异常返回 ``(None, False)``，不影响问答主流程。
     """
@@ -203,6 +205,11 @@ def _resolve_conversation_id(
                 return conv["id"], False
         settings = get_settings()
         session_key = _build_session_key(request, payload, collection)
+        if payload.new_conversation:
+            title = (payload.question or "").strip()[:20] or "新对话"
+            return history_service.create_conversation(
+                title=title, collection=collection, session_key=session_key
+            )["id"], True
         reused = history_service.find_recent_conversation(
             session_key,
             collection=collection,
@@ -250,8 +257,14 @@ def _persist_turn(
     no_context: bool,
     latency_ms: int,
     first_token_ms: Optional[int],
+    replace_message_id: Optional[str] = None,
 ) -> Optional[dict]:
     """把一轮问答写入 SQLite；返回 assistant 消息行（含 id / turn_index）。
+
+    - 传了 ``replace_message_id``（Q-02 重新生成）→ **原地覆盖**该轮答案，
+      不新增 user/assistant，会话内不出现重复 turn；
+      覆盖失败（消息不存在/不属于本会话）时回退为追加，保证内容不丢；
+    - 其余情况正常追加一对 user + assistant。
 
     任何异常都只记日志，不影响返回；落库失败时返回 None。
     """
@@ -259,6 +272,18 @@ def _persist_turn(
         return None
     try:
         retrieval_meta = {"retrieval": retrieval, "verification": verification}
+        if replace_message_id:
+            replaced = history_service.replace_message(
+                conversation_id, replace_message_id, answer,
+                citations=citations, retrieval=retrieval_meta,
+                no_context=no_context, latency_ms=latency_ms,
+                first_token_ms=first_token_ms,
+            )
+            if replaced is not None:
+                return replaced
+            logger.info(
+                f"重新生成目标消息 {replace_message_id} 不可覆盖，回退为追加新轮次"
+            )
         history_service.append_message(
             conversation_id, "user", question,
             citations=None, retrieval=None,
@@ -316,6 +341,7 @@ def chat(
         no_context=result.no_context,
         latency_ms=latency_ms,
         first_token_ms=None,
+        replace_message_id=payload.replace_message_id,
     )
 
     return ChatResponse(
@@ -452,6 +478,7 @@ async def chat_stream(
                 no_context=no_context,
                 latency_ms=int((time.perf_counter() - started) * 1000),
                 first_token_ms=first_token_ms,
+                replace_message_id=payload.replace_message_id,
             )
         else:
             # 异常中断 / 客户端提前断开：不写历史，并回收本轮新建的空会话

@@ -94,6 +94,7 @@ def compare_detail(
             question=payload.question,
             collection=payload.collection,
             dimensions=payload.dimensions,
+            force=payload.force,
         )
     except CompareValidationError as exc:
         raise HTTPException(status_code=400, detail=exc.message)

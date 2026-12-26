@@ -51,10 +51,17 @@ export function Topbar() {
   const title = TITLES.find((t) => t.match.test(location.pathname))?.title ?? '新建问答'
 
   const chunks = stats?.chunks != null ? stats.chunks.toLocaleString('en-US') : null
+  // Q-13：只认后端下发的 percentage 字段（一位小数），避免各处两次取整出现 95% / 96%
   const coverage =
-    stats?.citation_coverage == null
-      ? null
-      : `${Math.round(stats.citation_coverage * 100)}%`
+    stats?.citation_coverage_percent != null
+      ? `${stats.citation_coverage_percent.toFixed(1)}%`
+      : stats?.citation_coverage != null
+        ? `${(stats.citation_coverage * 100).toFixed(1)}%`
+        : null
+  const coverageTitle =
+    stats?.citation_stats != null
+      ? `口径：有引用片段的回答轮次 ${stats.citation_stats.with_citation} / 有答案的回答轮次 ${stats.citation_stats.answered}`
+      : '口径：有引用片段的回答轮次 / 有答案的回答轮次'
 
   // 点击外部 / Esc 关闭「更多」下拉
   useEffect(() => {
@@ -131,7 +138,9 @@ export function Topbar() {
         </span>
         <span>·</span>
         <span>
-          引用覆盖 <em><StatValue value={coverage} loading={isLoading} /></em>
+          <span title={coverageTitle}>
+            引用覆盖 <em><StatValue value={coverage} loading={isLoading} /></em>
+          </span>
         </span>
       </div>
 

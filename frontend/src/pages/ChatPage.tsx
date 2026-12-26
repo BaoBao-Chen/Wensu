@@ -7,7 +7,7 @@
  * - 历史回读：``/chat/:id`` 回填 turns，历史态不渲染 7 步卡、不触发新流式。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Check,
   ChevronDown,
@@ -124,6 +124,7 @@ export function ChatPage() {
 
   const { id } = useParams()
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
   const isNew = id === 'new' || !id
 
   // —— URL 首问上下文（只在首帧解析一次）——
@@ -148,6 +149,10 @@ export function ChatPage() {
   const clientRef = useRef<{ abort: () => void } | null>(null)
   const streamingRef = useRef(false)
   const startedRef = useRef(false)
+  /** Q-01：本页刚建出来的会话 id —— 回读时不要用历史数据覆盖正在展示的流式轮次 */
+  const ownConversationRef = useRef<string | null>(null)
+  /** Q-02：本轮是「重新生成」，结束时给一次可见反馈 */
+  const regenRef = useRef(false)
 
   // —— 历史会话回读（Y-01 问答页这一半）——
   const detailQuery = useConversationDetail(isNew ? null : id)
@@ -158,6 +163,12 @@ export function ChatPage() {
       return
     }
     if (detailQuery.data) {
+      // Q-01：URL 已经切到本页自己刚建的会话时，turns 就是最新事实（含检索步骤），
+      // 用历史回填会把这些覆盖掉，所以这里只补 conversationId
+      if (ownConversationRef.current === detailQuery.data.conversation_id) {
+        store.setConversationId(detailQuery.data.conversation_id)
+        return
+      }
       const turns = mapHistory(detailQuery.data.messages)
       store.loadTurns(turns)
       store.setConversationId(detailQuery.data.conversation_id)
@@ -187,6 +198,11 @@ export function ChatPage() {
     const noAnswer = !last?.answer.trim() && last.citations.length === 0
     store.finishTurn(noAnswer ? 'refused' : 'done')
     if (noAnswer) store.setRefused(true)
+    // Q-02：重新生成结束要有可见反馈，用户才知道原答案已被替换
+    if (regenRef.current) {
+      regenRef.current = false
+      toast(noAnswer ? '重新生成未得到可用答案，已保留原轮次位置' : '已重新生成，原答案已被新版本替换', noAnswer ? 'error' : 'ok')
+    }
   }
 
   const handleError = (err: Error) => {
@@ -202,7 +218,14 @@ export function ChatPage() {
     switch (type) {
       case 'conversation': {
         const cid = (data as { conversation_id: string | null })?.conversation_id
-        if (cid) store.setConversationId(cid)
+        if (!cid) break
+        ownConversationRef.current = cid
+        store.setConversationId(cid)
+        // Q-01：新会话必须落到自己的 URL（/chat/<id>），这样刷新/回读都指向这条会话，
+        // 侧栏也能立刻看到它，而不是让用户以为还并在上一条会话里
+        if (isNew) {
+          navigate(`/chat/${cid}`, { replace: true })
+        }
         break
       }
       case 'citations':
@@ -250,7 +273,10 @@ export function ChatPage() {
     return messages.slice(-6)
   }
 
-  const runTurn = (question: string, opts: { reuseTurn?: boolean } = {}) => {
+  const runTurn = (
+    question: string,
+    opts: { reuseTurn?: boolean; replaceMessageId?: string | null } = {},
+  ) => {
     if (streamingRef.current) return
     const trimmed = question.trim()
     if (!trimmed) return
@@ -271,6 +297,10 @@ export function ChatPage() {
         doc_ids: docIds.length ? docIds : undefined,
         deep,
         force_cite: forceCite,
+        // Q-01：/chat/new 的首问显式要求后端新建会话，禁止并进最近那条会话
+        new_conversation: isNew ? true : undefined,
+        // Q-02：重新生成时原地覆盖这条 assistant 消息，不追加重复轮次
+        replace_message_id: opts.replaceMessageId ?? undefined,
       },
       {
         signal: ctrl.signal,
@@ -308,8 +338,12 @@ export function ChatPage() {
   const regenerate = () => {
     const last = turns[turns.length - 1]
     if (!last || last.status === 'streaming') return
+    // Q-02：带着这条 assistant 消息的 id 去覆盖，而不是追加一轮新问答
+    const replaceId = last.messageId ?? null
+    regenRef.current = true
     store.clearCurrentTurn()
-    runTurn(last.question, { reuseTurn: true })
+    toast(replaceId ? '正在重新生成，将覆盖上一轮回答' : '正在重新生成…', 'ok')
+    runTurn(last.question, { reuseTurn: true, replaceMessageId: replaceId })
   }
 
   const copyAnswer = async (turn: ChatTurn) => {
@@ -593,11 +627,25 @@ export function ChatPage() {
               强制溯源
             </button>
             {streaming ? (
-              <button type="button" className="send stop" title="停止" onClick={stop}>
+              <button
+                type="button"
+                className="send stop"
+                title="停止生成"
+                aria-label="停止生成"
+                aria-busy="true"
+                onClick={stop}
+              >
                 <span className="stop-dot" />
               </button>
             ) : (
-              <button type="button" className="send" title="发送" onClick={submit} disabled={!input.trim()}>
+              <button
+                type="button"
+                className="send"
+                title="发送"
+                aria-label="发送"
+                onClick={submit}
+                disabled={!input.trim()}
+              >
                 <Send size={18} />
               </button>
             )}

@@ -45,6 +45,20 @@ class ChatRequest(BaseModel):
         default=True,
         description="强制溯源：false 时不做强制逐句角标 / claim 核验",
     )
+    new_conversation: bool = Field(
+        default=False,
+        description=(
+            "Q-01：显式声明'这是一次新对话'。true 时跳过 session_key 复用窗口与首问去重，"
+            "一律新建会话（/chat/new 首问必须走这条，不能并进上一条会话）"
+        ),
+    )
+    replace_message_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Q-02：重新生成时传被替换的 assistant 消息 id。给定时原地覆盖该轮答案，"
+            "不再追加一条重复的 user+assistant，会话内不产生重复 turn"
+        ),
+    )
 
 
 class FeedbackRequest(BaseModel):

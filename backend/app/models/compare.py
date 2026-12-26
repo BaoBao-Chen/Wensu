@@ -30,6 +30,13 @@ class CompareDetailRequest(BaseModel):
     dimensions: Optional[List[str]] = Field(
         None, description="对比维度；缺省回退 settings.compare_default_dimensions，未知维度剔除"
     )
+    force: bool = Field(
+        default=False,
+        description=(
+            "Q-14：默认复用「同文档集合 + 同维度 + 同题面」的最近一次结果，保证同一输入"
+            "重复对比得到完全一致的对齐度与差异数；true 时强制重跑（会重新调模型）"
+        ),
+    )
 
 
 class FeasibilityRequest(BaseModel):

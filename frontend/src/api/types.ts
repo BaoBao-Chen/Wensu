@@ -21,6 +21,10 @@ export interface StatsOverview {
   chunks: number
   unsupported_claims: number
   citation_coverage: number | null
+  /** Q-13：后端统一口径的百分比（一位小数），各处展示只用这个字段 */
+  citation_coverage_percent?: number | null
+  /** Q-13：覆盖率分子分母（有引用的轮次 / 有答案的轮次），用于说明口径 */
+  citation_stats?: { answered: number; with_citation: number }
   recent_documents: DocumentSummary[]
 }
 
@@ -345,6 +349,9 @@ export interface CompareDetailResult {
   dimensions?: string[]
   /** 落库后的对比 id（P-08） */
   comparison_id?: string | null
+  /** Q-14：本次返回的是「同输入复用」的历史结果（差异数/对齐度与上次完全一致） */
+  reused?: boolean
+  created_at?: string
 }
 
 /** POST /api/compare/feasibility — 可比性三信号分量（契约 §5.3） */

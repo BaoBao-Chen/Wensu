@@ -17,16 +17,18 @@ export interface CompareDetailBody {
   docIds: string[]
   question?: string
   dimensions?: string[]
+  /** Q-14：true = 不复用同输入的上次结果，强制重算（差异数/对齐度会变） */
+  force?: boolean
 }
 
 /** 发起一次对比详情生成（手动触发，不自动拉取） */
 export function useCompareDetailApi() {
   return useMutation<CompareDetailResult, Error, CompareDetailBody>({
-    mutationFn: async ({ docIds, question, dimensions }) => {
+    mutationFn: async ({ docIds, question, dimensions, force }) => {
       if (API_MODE === 'mock') throw new Error('未连接后端：对比详情接口未启用')
       return request<CompareDetailResult>('/compare/detail', {
         method: 'POST',
-        body: { doc_ids: docIds, question, dimensions },
+        body: { doc_ids: docIds, question, dimensions, force },
       })
     },
   })

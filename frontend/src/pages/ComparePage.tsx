@@ -207,7 +207,7 @@ export function ComparePage() {
     setDims((prev) => (prev.includes(dim) ? prev.filter((d) => d !== dim) : [...prev, dim]))
   }
 
-  const runDetail = async () => {
+  const runDetail = async (force = false) => {
     if (pickIds.length < 2) return
     setDetailError(null)
     try {
@@ -215,6 +215,9 @@ export function ComparePage() {
         docIds: pickIds,
         question: question.trim() || undefined,
         dimensions: dims,
+        // Q-14：默认复用「同文档 + 同维度 + 同题面」的上次结果，保证同一输入稳定可复现；
+        // 只有用户明确点「重算一次」才 force 重跑（结果会变）
+        force,
       })
       setDetail(res)
     } catch (err) {
@@ -588,6 +591,25 @@ export function ComparePage() {
         )}
         {alignment?.overall != null && (
           <span className="cmp-alignment-head">总体对齐度 {alignPct(alignment.overall)}</span>
+        )}
+        {hasResult && detail?.reused && (
+          <span className="cmp-alignment-head" title="同一对文档 + 同一维度 + 同一题面，直接复用上一次结果，保证可复现">
+            复用上次结果（{detail.created_at ? new Date(detail.created_at).toLocaleString('zh-CN') : '历史记录'}）
+          </span>
+        )}
+        {hasResult && (
+          <button
+            type="button"
+            className="btn sm ghost"
+            onClick={() => {
+              toast('正在重算：差异数与对齐度可能变化', 'warn')
+              void runDetail(true)
+            }}
+            disabled={detailMutation.isPending}
+          >
+            <RefreshCw size={14} />
+            重算一次
+          </button>
         )}
       </div>
 

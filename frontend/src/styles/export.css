@@ -6,6 +6,13 @@
   cursor: not-allowed;
 }
 
+/* Q-03：「导出」改为真链接后，范围非法时的置灰态（仍可点，用来提示原因） */
+.btn.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
 .opt.disabled .cbx {
   cursor: not-allowed;
 }

@@ -26,6 +26,10 @@ export interface ChatStreamRequest {
   deep?: boolean
   /** 强制溯源：false 时不做逐句 / claim 强制校验 */
   force_cite?: boolean
+  /** Q-01：/chat/new 首问强制新建会话，不复用最近那条 */
+  new_conversation?: boolean
+  /** Q-02：重新生成时原地覆盖该 assistant 消息，不追加重复轮次 */
+  replace_message_id?: string
 }
 
 /**

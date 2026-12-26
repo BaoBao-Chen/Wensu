@@ -288,6 +288,25 @@ class ThesisRetriever(BaseRetriever):
             outcome.rerank_model = "keyword_overlap"
             order = KeywordOverlapReranker(vector_scores).rerank(query, texts).order
 
+        # 1.5) Q-04 健壮性：语义重排"全部返回 0"视为接口异常（不是"真的都不相关"）。
+        #      此时若向量召回本身有分（>0），改用 0.7*向量 + 0.3*关键词 的基线打分重排，
+        #      避免整批证据被后面的硬门槛一刀切清零 → 正常问题被判成"无依据"而拒答。
+        semantic_all_zero = (
+            self.reranker is not None
+            and not outcome.rerank_degraded
+            and order
+            and max(score for _, score in order) <= 0.0
+            and max(vector_scores, default=0.0) > 0.0
+        )
+        if semantic_all_zero:
+            logger.warning(
+                "语义重排全部返回 0 分（疑似接口异常），降级为 向量+关键词 基线重排"
+            )
+            outcome.rerank_degraded = True
+            outcome.rerank_reason = "rerank_all_zero"
+            outcome.rerank_model = "keyword_overlap(fallback)"
+            order = KeywordOverlapReranker(vector_scores).rerank(query, texts).order
+
         # 2) 标题命中加分（P7）：问题关键词命中章节标题/路径时按命中率折算加分，
         #    叠加在重排分上；不改动冻结的证据门槛。
         def _boosted(cand: SearchResult, score: float) -> float:

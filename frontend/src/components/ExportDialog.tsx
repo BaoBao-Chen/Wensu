@@ -3,11 +3,9 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Checkbox from '@radix-ui/react-checkbox'
 import { Check, Download, FileJson, FileText, ShieldCheck, X } from 'lucide-react'
 import { useUiStore } from '@/store/uiStore'
-import { triggerDownload } from '@/lib/download'
+import { API_BASE } from '@/api/http'
 import { toast } from '@/store/toastStore'
 import {
-  buildConversationPayload,
-  exportConversations,
   fetchConversationPreview,
   type ConversationPreview,
 } from '@/api/exportApi'
@@ -77,10 +75,14 @@ export function ExportDialog() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState<ConversationPreview | null>(null)
+  // Q-09：弹窗一打开就并行拉一次「全部会话」的真实规模，避免初始把 0 条 / 0 KB 当数据
+  const [allPreview, setAllPreview] = useState<ConversationPreview | null>(null)
 
   const selectedIds = useMemo(() => exportPrefill?.ids ?? [], [exportPrefill])
   const currentEnabled = Boolean(conversationId)
   const selectedEnabled = selectedIds.length > 0
+  // Q-09：「全部会话」卡片始终显示真实规模（单独拉 all 预览，不随当前范围变成 0）
+  const allTotal = allPreview?.total ?? preview?.total ?? 0
 
   // 打开弹窗时：按预填落范围（历史页勾选 → selected），复位错误 / 忙碌态
   useEffect(() => {
@@ -109,6 +111,23 @@ export function ExportDialog() {
       cancelled = true
     }
   }, [open, scope, conversationId, selectedIds])
+
+  // Q-09：无论当前选中哪个范围，都把「全部会话」的真实条数/体积拉一次，
+  // 用于范围卡片文案与体积预估（此前该卡恒显 0 条 / 0 KB）
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    fetchConversationPreview('all', conversationId, [])
+      .then((res) => {
+        if (!cancelled) setAllPreview(res)
+      })
+      .catch(() => {
+        if (!cancelled) setAllPreview({ items: [], total: 0, estimated_kb: 0 })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, conversationId])
 
   const closeDialog = () => {
     setExportPrefill(null)
@@ -140,7 +159,7 @@ export function ExportDialog() {
     {
       id: 'all',
       label: '全部会话',
-      hint: `${preview?.total ?? 0} 条会话`,
+      hint: `${allTotal} 条会话`,
       disabled: false,
     },
   ]
@@ -150,10 +169,38 @@ export function ExportDialog() {
   const hiddenCount = previewItems.length - visibleItems.length
   const ext = leafExt(format)
   const rootDate = new Date().toISOString().slice(0, 10)
-  const fileName = `wensu_export_${rootDate}.${archiveExt(format, preview?.total ?? 0)}`
+  const effective = scope === 'all' ? (allPreview ?? preview) : preview
+  const totalCount = effective?.total ?? 0
+  const fileName = `wensu_export_${rootDate}.${archiveExt(format, totalCount)}`
 
+  /**
+   * Q-03：导出地址（GET + attachment）。
+   * 有当前有效范围时给出可点链接；范围无效（没有会话 / 没勾选）时返回 null，
+   * 由 onClick 兜底走 onConfirm() 弹出校验错误。
+   */
+  const exportUrl = useMemo(() => {
+    if (scope === 'current' && !conversationId) return null
+    if (scope === 'selected' && selectedIds.length === 0) return null
+    const params = new URLSearchParams({
+      scope,
+      format,
+      citations: String(include.citations),
+      retrieval: String(include.retrieval),
+      verification: String(include.verification),
+      metadata: String(include.metadata),
+    })
+    const ids = scope === 'current'
+      ? (conversationId ? [conversationId] : [])
+      : scope === 'selected'
+        ? [...selectedIds]
+        : []
+    if (ids.length) params.set('ids', ids.join(','))
+    if (conversationId) params.set('current_id', conversationId)
+    return `${API_BASE}/export/conversations/file?${params.toString()}`
+  }, [scope, conversationId, selectedIds, format, include])
+
+  /** 范围非法时只负责给出明确错误文案（链接本身不可用） */
   const onConfirm = async () => {
-    if (busy) return
     if (scope === 'current' && !conversationId) {
       setError('先在问答页发起一次对话，再导出当前会话')
       return
@@ -162,29 +209,7 @@ export function ExportDialog() {
       setError('先到历史页勾选要导出的会话')
       return
     }
-    const ids =
-      scope === 'current' ? (conversationId ? [conversationId] : [])
-      : scope === 'selected' ? [...selectedIds]
-      : []
-
-    setBusy(true)
-    setError(null)
-    try {
-      const payload = buildConversationPayload({
-        scope,
-        conversationIds: ids,
-        format,
-        include,
-      })
-      const { blob, filename } = await exportConversations(payload)
-      triggerDownload(blob, filename)
-      toast('会话打包已开始下载', 'ok')
-      closeDialog()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '导出失败，请稍后再试')
-    } finally {
-      setBusy(false)
-    }
+    setError('导出参数异常，请重新选择范围')
   }
 
   return (
@@ -307,7 +332,7 @@ export function ExportDialog() {
               <div className="export-meta">
                 文件名：<span className="export-file">{fileName}</span>
                 <br />
-                预计大小 约 {formatSize(preview?.estimated_kb ?? 0)} · {preview?.total ?? 0} 条会话
+                预计大小 约 {formatSize(effective?.estimated_kb ?? 0)} · {effective?.total ?? 0} 条会话
               </div>
             </div>
           </div>
@@ -321,10 +346,29 @@ export function ExportDialog() {
             <button type="button" className="btn" onClick={closeDialog} disabled={busy}>
               取消
             </button>
-            <button type="button" className="btn primary" onClick={onConfirm} disabled={busy}>
+            {/* Q-03：让"导出"本身就是一个真链接（href + download）。
+                之前用 blob + a.click()，同一页面会话内第二次导出会被浏览器的
+                「多文件自动下载」策略静默拦掉（接口 200、无文件）。
+                原生 <a download> 每次都是用户点击的独立下载，不会被拦。 */}
+            <a
+              className={`btn primary${exportUrl ? '' : ' is-disabled'}`}
+              href={exportUrl ?? undefined}
+              download={fileName}
+              role="button"
+              aria-disabled={!exportUrl}
+              onClick={(e) => {
+                if (!exportUrl) {
+                  e.preventDefault()
+                  void onConfirm()
+                  return
+                }
+                toast('会话打包已开始下载', 'ok')
+                closeDialog()
+              }}
+            >
               <Download size={16} />
-              {busy ? '导出中…' : '导出'}
-            </button>
+              导出
+            </a>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -705,7 +705,11 @@ def _history_stats() -> Dict[str, Any]:
     coverage: Optional[float] = None
     if answered > 0:
         coverage = round(with_citation / answered, 4)
-    return {"unsupported_claims": unsupported, "citation_coverage": coverage}
+    return {
+        "unsupported_claims": unsupported,
+        "citation_coverage": coverage,
+        "citation_stats": {"answered": answered, "with_citation": with_citation},
+    }
 
 
 def overview(engine: Any) -> Dict[str, Any]:
@@ -731,11 +735,18 @@ def overview(engine: Any) -> Dict[str, Any]:
         ).fetchall()
 
     history = _history_stats()
+    coverage = history["citation_coverage"]
     return {
         "documents": documents,
         "chapters": chapters,
         "chunks": chunks,
         "unsupported_claims": history["unsupported_claims"],
-        "citation_coverage": history["citation_coverage"],
+        "citation_coverage": coverage,
+        # Q-13：同一口径的百分比与分子分母一起下发，前端各处直接展示这个数，
+        # 不再各自 Math.round 造成「96% / 95%」两种读法
+        "citation_coverage_percent": (
+            round(coverage * 100, 1) if coverage is not None else None
+        ),
+        "citation_stats": history["citation_stats"],
         "recent_documents": [_row_to_summary(r) for r in recent],
     }
