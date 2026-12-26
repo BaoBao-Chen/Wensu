@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -110,6 +111,25 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at  TEXT NOT NULL,
     description TEXT
 );
+
+-- OCR 半自动触发：云端 OCR 异步任务账本（进程内事件镜像 + SQLite 落盘，
+-- 进程重启后仍能查到已结束任务的结果；事件历史 JSON 一并持久化，供 SSE 回放）。
+CREATE TABLE IF NOT EXISTS ocr_jobs (
+    job_id       TEXT PRIMARY KEY,
+    doc_id       TEXT NOT NULL,
+    filename     TEXT NOT NULL DEFAULT '',
+    collection   TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'pending',
+    stage        TEXT NOT NULL DEFAULT '',
+    progress     INTEGER NOT NULL DEFAULT 0,
+    retryable    INTEGER NOT NULL DEFAULT 0,
+    error        TEXT,
+    result_json  TEXT,
+    events_json  TEXT NOT NULL DEFAULT '[]',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ocr_jobs_doc ON ocr_jobs(doc_id, updated_at DESC);
 """
 
 # 索引单独一段：必须在迁移之后建，否则旧库缺新列时会报 "no such column"
@@ -145,10 +165,19 @@ def connect(db_path: Optional[str | Path] = None) -> sqlite3.Connection:
     """创建连接（测试可直接传临时路径）"""
     target = Path(db_path) if db_path else get_db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), check_same_thread=False)
+    conn = sqlite3.connect(str(target), check_same_thread=False, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    # Windows 上新库文件可能被杀软/索引器瞬态占用，WAL 切换重试一次
+    for _attempt in range(3):
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            break
+        except sqlite3.OperationalError as exc:
+            if _attempt == 2:
+                raise
+            time.sleep(0.1)
     return conn
 
 
@@ -217,6 +246,11 @@ def _migrate(conn: sqlite3.Connection) -> List[str]:
     if doc_cols and "source_hash" not in doc_cols:
         conn.execute("ALTER TABLE documents ADD COLUMN source_hash TEXT")
         applied.append("documents.source_hash")
+
+    # P7-ocr：documents 记录最近一次 OCR 任务 job_id（幂等触发 / 状态回写用）
+    if doc_cols and "ocr_job_id" not in doc_cols:
+        conn.execute("ALTER TABLE documents ADD COLUMN ocr_job_id TEXT")
+        applied.append("documents.ocr_job_id")
 
     # 3.1：conversations 增加 session_key（未传 conversation_id 时按会话键复用）
     conv_cols = _columns(conn, "conversations")

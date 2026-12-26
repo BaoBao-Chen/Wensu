@@ -1,6 +1,7 @@
 """FastAPI 应用入口"""
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -14,8 +15,10 @@ from app.api import (
     routes_conversations,
     routes_documents,
     routes_export,
+    routes_feasibility,
     routes_health,
     routes_knowledge,
+    routes_ocr,
     routes_stats,
     routes_summaries,
 )
@@ -39,6 +42,17 @@ async def lifespan(app: FastAPI):
         init_db()
     except Exception as exc:  # pragma: no cover - 库不可写时不影响主服务启动
         logger.warning(f"SQLite 初始化失败，历史/总结/对比功能将不可用: {exc}")
+
+    # 可比性矩阵后台预热（不阻塞请求）；已算完的对立即可用，不等全量完成
+    def _warm_up() -> None:
+        try:
+            from app.services.comparability_orchestrator import warm_up
+
+            warm_up()
+        except Exception as exc:  # pragma: no cover
+            logger.warning(f"可比性矩阵预热失败: {exc}")
+
+    threading.Thread(target=_warm_up, daemon=True).start()
     yield
     logger.info("SmartKB 已关闭")
 
@@ -68,11 +82,15 @@ app.add_middleware(
 # 路由
 app.include_router(routes_health.router)
 app.include_router(routes_chat.router)
+# 注意：routes_ocr 必须先于 documents 注册，否则 `/api/documents/ocr-status`
+# 会被 documents 路由的 `/{doc_id}` 通配吞掉。
+app.include_router(routes_ocr.router)
 app.include_router(routes_documents.router)
 app.include_router(routes_knowledge.router)
 # 阶段3：章节总结 / 跨文档对比 / 会话历史与导出
 app.include_router(routes_summaries.router)
 app.include_router(routes_compare.router)
+app.include_router(routes_feasibility.router)
 app.include_router(routes_conversations.router)
 app.include_router(routes_export.router)
 app.include_router(routes_stats.router)

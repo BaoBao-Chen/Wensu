@@ -21,12 +21,16 @@ import {
   useChapters,
   useDeleteDocument,
   useDocuments,
+  useOcrCloud,
+  useOcrStatus,
   useReparseDocument,
   useStats,
+  useTriggerOcr,
 } from '@/api/queries'
+import { streamOcrJob } from '@/api/ocr'
 import { API_BASE } from '@/api/http'
 import { useUiStore } from '@/store/uiStore'
-import type { ChapterNode, DocumentSummary, DocStatus } from '@/api/types'
+import type { ChapterNode, DocumentSummary, DocStatus, OcrDocStatus } from '@/api/types'
 import { formatRelativeTime } from '@/lib/utils'
 import { flattenTree, findChapter, chapterId } from '@/lib/chapters'
 import {
@@ -36,6 +40,7 @@ import {
   stageLabel,
   type JobState,
 } from '@/lib/uploadJob'
+import { isOcrBranch, ocrButtonState } from '@/lib/ocr'
 import {
   armDelete,
   canConfirmDelete,
@@ -43,10 +48,12 @@ import {
   DELETE_ARM_TTL,
   type DeleteArm,
 } from '@/lib/docActions'
+import '@/styles/ocr-card.css'
 
 const SEGS: { label: string; status: DocStatus | undefined }[] = [
   { label: '全部', status: undefined },
   { label: '已解析', status: 'indexed' },
+  { label: '待 OCR', status: 'needs_ocr' },
   { label: '解析中', status: 'parsing' },
   { label: '失败', status: 'failed' },
 ]
@@ -57,6 +64,10 @@ function docPill(doc: DocumentSummary): { cls: string; text: string } {
       return { cls: 'jade', text: '已解析' }
     case 'needs_ocr':
       return { cls: 'gray', text: '扫描件 · 待 OCR' }
+    case 'ocr_running':
+      return { cls: 'orange', text: `OCR 中 ${doc.progress}%` }
+    case 'ocr_failed':
+      return { cls: 'red', text: 'OCR 失败' }
     case 'failed':
       return { cls: 'red', text: '解析失败' }
     default:
@@ -64,13 +75,7 @@ function docPill(doc: DocumentSummary): { cls: string; text: string } {
   }
 }
 
-const IN_FLIGHT: DocStatus[] = ['pending', 'parsing', 'cleaning', 'chunking', 'embedding']
-
-/** 纯图扫描件待 OCR：无可检索章节与片段 */
-function isOcrPending(doc: DocumentSummary | undefined): boolean {
-  if (!doc) return false
-  return doc.status === 'needs_ocr'
-}
+const IN_FLIGHT: DocStatus[] = ['pending', 'parsing', 'cleaning', 'chunking', 'embedding', 'ocr_running']
 
 /** 解析进行中（非终态） */
 function isInFlight(doc: DocumentSummary | undefined): boolean {
@@ -94,6 +99,13 @@ export function LibraryPage() {
   const { data: chapters } = useChapters(selectedDocId)
   const deleteMutation = useDeleteDocument()
   const reparseMutation = useReparseDocument()
+  const triggerOcrMutation = useTriggerOcr()
+  const { data: ocrStatus } = useOcrStatus()
+  const { data: ocrCloud } = useOcrCloud()
+
+  const ocrMap = ocrStatus?.items ?? {}
+  const cloudAvailable = ocrCloud?.available ?? null
+  const cloudReason = ocrCloud?.reason ?? ''
 
   const [jobs, setJobs] = useState<JobState[]>([])
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -103,7 +115,7 @@ export function LibraryPage() {
   const abortRef = useRef<Map<string, { abort: () => void }>>(new Map())
 
   const selected = docs?.find((d) => d.doc_id === selectedDocId)
-  const ocrPending = isOcrPending(selected)
+  const selectedOcr = selected ? ocrMap[selected.doc_id] : undefined
   const inFlight = isInFlight(selected)
 
   // 当前选中项不在列表中时，默认选中第一篇（优先已解析）
@@ -140,6 +152,55 @@ export function LibraryPage() {
         ),
     })
     abortRef.current.set(jobId, client)
+  }
+
+  const attachOcrJobStream = (jobId: string) => {
+    let stageRefreshed = false
+    const client = streamOcrJob(jobId, {
+      onEvent: (frame) => {
+        setJobs((prev) => prev.map((j) => (j.jobId === jobId ? reduceJobEvent(j, frame) : j)))
+        // 首帧 stage 后刷新一次文档列表，使卡片由「开始解析」翻为「解析中」（SSE 驱动，非轮询）
+        if (!stageRefreshed && frame.event === 'stage') {
+          stageRefreshed = true
+          void queryClient.invalidateQueries({ queryKey: ['documents'] })
+        }
+        if (frame.event === 'done' || frame.event === 'error') {
+          void queryClient.invalidateQueries({ queryKey: ['documents'] })
+          void queryClient.invalidateQueries({ queryKey: ['documents', 'ocr-status'] })
+        }
+      },
+      onError: (err) =>
+        setJobs((prev) =>
+          prev.map((j) =>
+            j.jobId === jobId
+              ? { ...j, phase: 'failed', error: err instanceof Error ? err.message : 'OCR 任务读取失败' }
+              : j,
+          ),
+        ),
+    })
+    abortRef.current.set(jobId, client)
+  }
+
+  const onTriggerOcr = async (doc: DocumentSummary) => {
+    try {
+      const h = await triggerOcrMutation.mutateAsync({ docId: doc.doc_id })
+      setJobs((prev) => [...prev, createJobState(h.job_id, doc.doc_name, doc.doc_id)])
+      attachOcrJobStream(h.job_id)
+    } catch (err) {
+      setJobs((prev) => [
+        ...prev,
+        {
+          jobId: `ocr-${doc.doc_id}`,
+          docId: doc.doc_id,
+          filename: doc.doc_name,
+          phase: 'failed' as const,
+          stage: 'pending',
+          progress: 0,
+          message: null,
+          error: err instanceof Error ? err.message : 'OCR 触发失败',
+        },
+      ])
+    }
   }
 
   const onFiles = async (files: File[]) => {
@@ -383,8 +444,15 @@ export function LibraryPage() {
           )}
           {docs?.map((doc) => {
             const pill = docPill(doc)
-            const cardOcr = isOcrPending(doc)
+            const ocr: OcrDocStatus | undefined = ocrMap[doc.doc_id]
+            const cardOcr = isOcrBranch(doc.status)
             const cardFlight = isInFlight(doc)
+            const ocrState = ocrButtonState({
+              status: doc.status,
+              hasCache: ocr?.has_cache ?? false,
+              cloudAvailable,
+              cloudReason,
+            })
             const armed = canConfirmDelete(arm, doc.doc_id, Date.now())
             return (
               <div
@@ -403,7 +471,15 @@ export function LibraryPage() {
                     <i className="sep" />
                     <span>{doc.words ? `${(doc.words / 10000).toFixed(1)} 万字` : '字数 —'}</span>
                     <i className="sep" />
-                    <span>{cardOcr ? '待 OCR' : cardFlight ? '识别中' : `${doc.chapters} 章`}</span>
+                    <span>
+                      {doc.status === 'ocr_running'
+                        ? 'OCR 中'
+                        : cardOcr
+                          ? '待 OCR'
+                          : cardFlight
+                            ? '识别中'
+                            : `${doc.chapters} 章`}
+                    </span>
                     <i className="sep" />
                     <span>{cardOcr || cardFlight ? '片段 —' : `${doc.chunks.toLocaleString('en-US')} 片段`}</span>
                     <i className="sep" />
@@ -414,23 +490,40 @@ export function LibraryPage() {
                       {doc.status === 'parsing' && <i className="live" />}
                       {pill.text}
                     </span>
+                    {ocr?.has_cache && <span className="ocr-cache-tag">离线缓存</span>}
                   </div>
+                  {ocrState.action !== 'none' && ocrState.hint && (
+                    <div className={`ocr-card-hint${ocrState.disabled ? ' warn' : ''}`}>{ocrState.hint}</div>
+                  )}
                 </div>
                 <div className="doc-act" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    className="icon-btn"
-                    title="重新解析"
-                    disabled={cardFlight || reparseMutation.isPending}
-                    onClick={() => void onReparse(doc)}
-                  >
-                    <RefreshCw size={15} />
-                  </button>
-                  <button className="icon-btn" title="加入对比" onClick={() => selectDoc(doc.doc_id)}>
-                    <Columns2 size={15} />
-                  </button>
-                  <button className="icon-btn" title="导出">
-                    <Download size={15} />
-                  </button>
+                  {ocrState.action !== 'none' ? (
+                    <button
+                      className={`ocr-btn ocr-${ocrState.action}${ocrState.disabled ? ' disabled' : ''}`}
+                      disabled={ocrState.disabled}
+                      title={ocrState.hint}
+                      onClick={() => void onTriggerOcr(doc)}
+                    >
+                      {ocrState.label}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        className="icon-btn"
+                        title="重新解析"
+                        disabled={cardFlight || reparseMutation.isPending}
+                        onClick={() => void onReparse(doc)}
+                      >
+                        <RefreshCw size={15} />
+                      </button>
+                      <button className="icon-btn" title="加入对比" onClick={() => selectDoc(doc.doc_id)}>
+                        <Columns2 size={15} />
+                      </button>
+                      <button className="icon-btn" title="导出">
+                        <Download size={15} />
+                      </button>
+                    </>
+                  )}
                   <button
                     className={`icon-btn del ${armed ? 'armed' : ''}`}
                     title={armed ? '再次点击确认删除' : '删除'}
@@ -474,10 +567,23 @@ export function LibraryPage() {
               </button>
             </div>
 
-            {ocrPending ? (
+            {selected?.status === 'needs_ocr' ? (
               <div className="chap ocr-note">
                 <span className="nm">
-                  该文档为纯图扫描件，尚未完成 OCR，暂无可检索章节；OCR 完成后章节结构会出现在这里。
+                  {selectedOcr?.has_cache
+                    ? '该文档已有离线解析缓存，可直接问答；点击卡片「离线缓存解析」补全章节结构。'
+                    : '该文档为纯图扫描件，尚未完成 OCR，暂无可检索章节；点击卡片「开始解析」触发 OCR。'}
+                </span>
+              </div>
+            ) : selected?.status === 'ocr_running' ? (
+              <div className="chap ocr-note">
+                <span className="nm">OCR 任务进行中，进度实时推送，完成后章节结构会出现在这里。</span>
+              </div>
+            ) : selected?.status === 'ocr_failed' ? (
+              <div className="chap ocr-note">
+                <span className="nm">
+                  OCR 未完成
+                  {selectedOcr?.error ? `：${selectedOcr.error}` : ''}，可点击卡片「重试」再次触发。
                 </span>
               </div>
             ) : inFlight ? (

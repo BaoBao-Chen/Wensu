@@ -185,18 +185,12 @@ def execute_ingest(
             doc_source = source
             doc = None
 
-        source_hash = _source_hash_of(text_body)
-        if not text_body.strip():
-            raise ValueError("文档内容为空")
-
         needs_ocr = bool(
             doc is not None and doc.metadata.get("needs_ocr") == "true"
         )
-
-        # 2) 清洗（cleaning）：解析器已完成页眉页脚/目录/噪声清洗，这里进入结构化前检查
-        _stage(job_id, registry_service.STATUS_CLEANING, "cleaning", 25, "正在清洗正文")
-
+        source_hash = _source_hash_of(text_body)
         if needs_ocr:
+            # 纯图扫描件：无文本层且无离线 OCR 产物，先标 needs_ocr，不在此判空报错
             registry_service.upsert_document(
                 doc_id=doc_id,
                 filename=job["filename"],
@@ -214,6 +208,12 @@ def execute_ingest(
             _set_state(job_id, status=registry_service.STATUS_NEEDS_OCR, result=result)
             emit(job_id, "done", result)
             return
+
+        if not text_body.strip():
+            raise ValueError("文档内容为空")
+
+        # 2) 清洗（cleaning）：解析器已完成页眉页脚/目录/噪声清洗，这里进入结构化前检查
+        _stage(job_id, registry_service.STATUS_CLEANING, "cleaning", 25, "正在清洗正文")
 
         # 3) 切块（chunking）
         _stage(job_id, registry_service.STATUS_CHUNKING, "chunking", 50, "正在切片")

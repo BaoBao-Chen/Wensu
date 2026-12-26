@@ -1,0 +1,88 @@
+/* ============================================================
+   半自动 OCR 卡片按钮与状态提示（独立样式文件，不改动 globals.css）
+   只使用设计令牌：主色 --jade #215A59 / 描边 --line #E5E1D6 / 圆角 9–18px
+   ============================================================ */
+
+.ocr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--jade);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--sans);
+  cursor: pointer;
+  transition: 0.18s;
+}
+
+/* 可触发：主色实心 */
+.ocr-btn.ocr-trigger {
+  background: var(--jade);
+  border-color: var(--jade);
+  color: #fff;
+}
+.ocr-btn.ocr-trigger:hover {
+  background: var(--jade-d);
+  border-color: var(--jade-d);
+}
+
+/* 失败重试：暖橙浅色 */
+.ocr-btn.ocr-retry {
+  background: var(--orange-05);
+  border-color: var(--orange-10);
+  color: var(--orange-d);
+}
+.ocr-btn.ocr-retry:hover {
+  background: var(--orange-10);
+}
+
+/* 进行中：禁用态灰底 */
+.ocr-btn.ocr-running {
+  background: var(--paper-2);
+  border-color: var(--line);
+  color: var(--ink-3);
+  cursor: default;
+}
+
+/* 云端不可用且无缓存：置灰，not-allowed */
+.ocr-btn.disabled,
+.ocr-btn:disabled {
+  background: var(--paper-2);
+  border-color: var(--line);
+  color: var(--ink-4);
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+.ocr-btn.disabled:hover,
+.ocr-btn:disabled:hover {
+  background: var(--paper-2);
+}
+
+/* 离线缓存命中小标签（文档卡 tags 行） */
+.ocr-cache-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--jade-05);
+  color: var(--jade);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* 卡片下方 OCR 状态侧注（云端原因 / 缓存提示） */
+.ocr-card-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+.ocr-card-hint.warn {
+  color: var(--red);
+}
