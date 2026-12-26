@@ -158,8 +158,14 @@ export function ChatPage() {
       return
     }
     if (detailQuery.data) {
-      store.loadTurns(mapHistory(detailQuery.data.messages))
+      const turns = mapHistory(detailQuery.data.messages)
+      store.loadTurns(turns)
       store.setConversationId(detailQuery.data.conversation_id)
+      // 历史回填态也要让右栏「原文溯源」可用：把最后一个有引用的轮次镜像到当前轮
+      const lastWithCite = [...turns].reverse().find((t) => t.citations.length > 0)
+      if (lastWithCite) store.setCitations(lastWithCite.citations)
+      const lastWithVerify = [...turns].reverse().find((t) => t.verification)
+      if (lastWithVerify?.verification) store.setVerification(lastWithVerify.verification)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailQuery.data?.conversation_id, isNew])
