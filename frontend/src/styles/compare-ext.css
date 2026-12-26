@@ -1,0 +1,314 @@
+/* ============================================================
+   04 跨文档对比 · P-02/03/04/05/07/08 扩展样式
+   令牌取自 tokens.css；既有 .pick/.cmp-table/.cite/.ev-card 等沿用 globals.css
+   ============================================================ */
+
+/* ---- 选择区元信息 ---- */
+.cmp-picker-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+
+/* ---- P-07 维度 chips ---- */
+.cmp-dim-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.dim-chip {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 15px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--ink-3);
+  font: 500 12px/1 var(--sans);
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.dim-chip:hover {
+  border-color: var(--jade-soft);
+  color: var(--jade-d);
+}
+
+.dim-chip.on {
+  border-color: var(--jade);
+  background: var(--jade-05);
+  color: var(--jade-d);
+  box-shadow: 0 0 0 2px rgba(33, 90, 89, 0.08);
+}
+
+/* ---- 状态条 ---- */
+.cmp-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 16px;
+}
+
+.cmp-alignment-head {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--jade-d);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- P-03 对齐表扩展 ---- */
+.cmp-table-card {
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+
+.cmp-table .conflict-row td {
+  background: var(--orange-05);
+}
+
+.cmp-table .conflict-row th {
+  color: var(--orange-d);
+}
+
+.cell-empty .cell-text {
+  color: var(--ink-4);
+}
+
+.cell-text {
+  line-height: 1.75;
+}
+
+.cell-cites {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+/* ---- P-04 差异卡 ---- */
+.cmp-diff-section {
+  margin-bottom: 18px;
+}
+
+.cmp-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.cmp-section-line {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.cmp-section-count {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+
+.diff-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diff {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 14px;
+  background: #fff;
+  transition: 0.16s;
+}
+
+.diff:hover {
+  border-color: rgba(237, 114, 63, 0.35);
+  box-shadow: var(--sh-1);
+}
+
+.diff-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.diff-top b {
+  font-size: 12.8px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.diff p {
+  margin: 0;
+  font-size: 12.2px;
+  line-height: 1.8;
+  color: var(--ink-2);
+}
+
+.diff .srcs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.cite-note {
+  font-size: 10.5px;
+  color: var(--ink-4);
+  margin-left: 2px;
+}
+
+/* ---- 逐文档证据列 ---- */
+.cmp-doc-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(268px, 1fr));
+  gap: 13px;
+}
+
+.ev-card.active {
+  border-color: var(--jade);
+  box-shadow: 0 0 0 3px rgba(33, 90, 89, 0.1);
+}
+
+/* ---- 结论卡操作 ---- */
+.sum-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.sum-actions .btn {
+  flex: 1;
+  justify-content: center;
+}
+
+/* ---- P-05 对齐度条 ---- */
+.align-card {
+  padding: 15px;
+}
+
+.align-card .lbl {
+  font-family: var(--serif);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--jade-d);
+  margin-bottom: 12px;
+}
+
+.bars {
+  display: grid;
+  gap: 11px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 34px;
+  gap: 10px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.bar-row .track {
+  height: 6px;
+  border-radius: 3px;
+  background: #f2efe6;
+  overflow: hidden;
+}
+
+.bar-row .track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--jade-soft), var(--jade));
+}
+
+.bar-row:nth-child(2) .track i {
+  background: linear-gradient(90deg, #f2a47c, var(--orange));
+}
+
+.bar-row .v {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  font-size: 10.5px;
+}
+
+.align-overall {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.align-overall b {
+  color: var(--jade-d);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- P-08 历史列表 ---- */
+.cmp-history {
+  margin-top: 26px;
+}
+
+.cmp-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cmp-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  transition: 0.15s;
+}
+
+.cmp-history-item:hover {
+  border-color: var(--jade-soft);
+  background: var(--jade-05);
+}
+
+.cmp-history-item.on {
+  border-color: var(--jade);
+  background: var(--jade-05);
+}
+
+.cmp-history-docs {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmp-history-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 空态块 ---- */
+.cmp-empty-block {
+  padding: 22px 16px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--ink-4);
+  border: 1px dashed var(--line-2);
+  border-radius: 12px;
+  margin-bottom: 18px;
+}

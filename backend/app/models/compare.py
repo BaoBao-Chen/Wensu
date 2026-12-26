@@ -27,6 +27,9 @@ class CompareDetailRequest(BaseModel):
     )
     question: Optional[str] = Field(None, description="对比题面（可选）")
     collection: Optional[str] = Field(None, description="知识库名，留空使用默认")
+    dimensions: Optional[List[str]] = Field(
+        None, description="对比维度；缺省回退 settings.compare_default_dimensions，未知维度剔除"
+    )
 
 
 class FeasibilityRequest(BaseModel):
@@ -66,3 +69,5 @@ class CompareSummary(BaseModel):
     dimensions: List[str]
     question: Optional[str] = None
     created_at: str
+    doc_names: List[str] = Field(default_factory=list)
+    alignment_score: Optional[float] = None

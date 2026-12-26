@@ -25,7 +25,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app import db
 from app.config import get_settings
-from app.core import compare_pipeline
+from app.core import compare_alignment, compare_pipeline
 from app.core.prompt_manager import PromptManager
 from app.utils.doc_label import doc_name_from_metadata
 from app.utils.logger import logger
@@ -422,6 +422,7 @@ class CompareService:
         doc_ids: List[str],
         question: Optional[str] = None,
         collection: Optional[str] = None,
+        dimensions: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """逐文档返回本题下的证据片段列表、回答摘要与跨文档差异点。
 
@@ -439,6 +440,8 @@ class CompareService:
                 f"一次最多对比 {settings.compare_max_docs} 篇文档"
             )
 
+        dims = self._normalize_dimensions(dimensions)
+
         known = self._known_doc_ids(collection)
         missing = [d for d in docs if d not in known]
         if missing:
@@ -451,13 +454,24 @@ class CompareService:
         candidates: Dict[str, List[Candidate]] = dict(zip(docs, retrieved))
 
         if any(candidates.values()):
-            analyzed = self._analyze_detail(docs, candidates, question)
+            analyzed = self._analyze_detail(docs, candidates, question, dims)
         else:
             analyzed = {
                 "summaries": {doc: NO_EVIDENCE_TEXT for doc in docs},
                 "conclusion": "",
                 "differences": [],
+                "matrix": [],
+                "difference_cards": [],
             }
+
+        staged_matrix = analyzed.get("matrix") or []
+        # 对齐度基于完整阶段 2 矩阵计算（缺信号分项为 None），不参与预检门槛；
+        # 矩阵展示再按勾选维度过滤，避免过滤后某篇无信号把对齐度整体压成 None
+        alignment = compare_alignment.compute_alignment(
+            docs, staged_matrix, embedder=self._get_embedder()
+        )
+        matrix = self._filter_matrix_by_dims(staged_matrix, dims)
+        difference_cards = analyzed.get("difference_cards") or []
 
         docs_out: List[Dict[str, Any]] = []
         for doc in docs:
@@ -473,13 +487,82 @@ class CompareService:
                 }
             )
 
-        return {
+        result: Dict[str, Any] = {
             "question": question or "",
             "collection": collection,
             "docs": docs_out,
             "conclusion": analyzed["conclusion"],
             "differences": analyzed["differences"],
+            "matrix": matrix,
+            "difference_cards": difference_cards,
+            "alignment": alignment,
+            "dimensions": dims,
+            "comparison_id": None,
         }
+
+        # 落库失败不得把主返回变 500：best-effort 写入
+        try:
+            comparison_id = self._save(result, docs, dims, collection, question)
+            result["comparison_id"] = comparison_id
+        except Exception as exc:  # noqa: BLE001 - 落库降级
+            logger.warning(f"对比结果落库失败（不影响本次返回）: {exc}")
+        return result
+
+    @staticmethod
+    def _normalize_dimensions(dimensions: Optional[List[str]]) -> List[str]:
+        """清洗维度：去空去重；缺省回退配置默认维度；未知维度剔除而非报错。"""
+        settings = get_settings()
+        defaults = [x.strip() for x in settings.compare_default_dimensions.split(",") if x.strip()]
+        # 前端固定六选项 + 配置默认名，共同构成已知维度集合（同义别名不做强制归并）
+        standard = {"研究问题", "核心方法", "数据集", "评价指标", "主要结论", "局限"}
+        known = set(defaults) | standard
+        raw = [str(d).strip() for d in (dimensions or []) if str(d).strip()]
+        if not raw:
+            return defaults
+        cleaned: List[str] = []
+        seen: set[str] = set()
+        for item in raw:
+            if known and item not in known:
+                continue
+            if item not in seen:
+                seen.add(item)
+                cleaned.append(item)
+        return cleaned or defaults
+
+    # 阶段 2 自由文本维度 → 前端六选项桶（顺序即优先级，先命中先归桶）
+    _DIM_BUCKETS: List[Tuple[str, Tuple[str, ...]]] = [
+        ("研究问题", ("研究问题", "研究目标", "研究目的", "研究对象", "选题")),
+        ("核心方法", ("核心方法", "方法", "关键技术", "技术路线", "技术方案", "研究框架", "方案")),
+        ("数据集", ("数据集", "数据来源", "样本", "问卷", "数据采集")),
+        ("评价指标", ("评价指标", "指标", "评价方式", "度量", "评测", "指标口径")),
+        ("主要结论", ("主要结论", "主要结果", "结论", "研究结果", "研究发现", "成效")),
+        ("局限", ("局限性", "局限", "不足", "研究局限")),
+    ]
+
+    @classmethod
+    def _bucket_dimension(cls, dim_name: str) -> Optional[str]:
+        name = str(dim_name or "")
+        for bucket, keywords in cls._DIM_BUCKETS:
+            if any(k in name for k in keywords):
+                return bucket
+        return None
+
+    def _filter_matrix_by_dims(
+        self,
+        matrix: List[Dict[str, Any]],
+        dims: List[str],
+    ) -> List[Dict[str, Any]]:
+        """按选中维度过滤对齐表行：先把自由文本维度归到六选项桶，再按勾选保留。"""
+        if not dims:
+            return matrix
+        selected = set(dims)
+        kept: List[Dict[str, Any]] = []
+        for row in matrix:
+            bucket = self._bucket_dimension(str(row.get("dimension") or ""))
+            # 归不进已知桶的行：未勾选「研究问题」等锚点时保守保留，避免静默丢行
+            if bucket is None or bucket in selected:
+                kept.append(row)
+        return kept
 
     def _retrieve_detail_one(
         self, doc_id: str, question: Optional[str], collection: str
@@ -535,6 +618,7 @@ class CompareService:
         docs: List[str],
         candidates: Dict[str, List[Candidate]],
         question: Optional[str],
+        dims: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """详情生成编排：优先三阶段策略（逐篇抽取 → 对齐合并 → 汇总成稿）；
 
@@ -563,7 +647,87 @@ class CompareService:
         }
         for doc in docs:
             summaries.setdefault(doc, NO_EVIDENCE_TEXT)
-        return {"summaries": summaries, "conclusion": "", "differences": []}
+        return {
+            "summaries": summaries,
+            "conclusion": "",
+            "differences": [],
+            "matrix": [],
+            "difference_cards": [],
+        }
+
+    def _serialize_detail_matrix(
+        self,
+        aligned: compare_pipeline.AlignedResult,
+        docs: List[str],
+        ref_index: Dict[int, Candidate],
+    ) -> List[Dict[str, Any]]:
+        """把阶段 2 的 AlignedRow 序列化成详情对齐表（引用按 ref_index 归位防张冠李戴）。"""
+        rows_out: List[Dict[str, Any]] = []
+        for row in aligned.rows:
+            cells_out: List[Dict[str, Any]] = []
+            for doc in docs:
+                text = str(row.per_doc.get(doc) or "").strip()
+                found = bool(text)
+                valid_citations: List[Dict[str, Any]] = []
+                seen: set[str] = set()
+                for ref in row.citations.get(doc, []):
+                    cand = ref_index.get(ref)
+                    if cand is None or cand.doc_id != doc or cand.chunk_id in seen:
+                        continue
+                    seen.add(cand.chunk_id)
+                    valid_citations.append(cand.citation())
+                cells_out.append(
+                    {
+                        "doc_id": doc,
+                        "dimension": row.dimension,
+                        "found": found,
+                        "text": text or NO_EVIDENCE_TEXT,
+                        "citations": valid_citations,
+                        # found=false 不算冲突；只有双方都有事实且显式标注冲突才标橙
+                        "conflict": bool(row.conflict and found),
+                        "note": row.note or None,
+                    }
+                )
+            rows_out.append({"dimension": row.dimension, "cells": cells_out})
+        return rows_out
+
+    def _validate_detail_cards(
+        self,
+        raw_cards: List[Dict[str, Any]],
+        docs: List[str],
+        ref_index: Dict[int, Candidate],
+    ) -> List[Dict[str, Any]]:
+        """差异卡引用归位：越界 / 跨文档引用丢弃；无有效引用的卡片保留但角标为空。"""
+        valid_docs = set(docs)
+        cards: List[Dict[str, Any]] = []
+        for card in raw_cards:
+            citations: List[Dict[str, Any]] = []
+            seen: set[str] = set()
+            for ref in card.get("citations") or []:
+                cand = ref_index.get(ref)
+                if cand is None or cand.doc_id not in valid_docs or cand.chunk_id in seen:
+                    continue
+                seen.add(cand.chunk_id)
+                citations.append(
+                    {
+                        "doc_id": cand.doc_id,
+                        "section_title": cand.section_title,
+                        "section_path": cand.section_path,
+                        "page_start": _to_int(cand.metadata.get("page_start")),
+                        "page_end": _to_int(cand.metadata.get("page_end")),
+                    }
+                )
+            doc_ids = [d for d in card.get("doc_ids") or [] if d in valid_docs]
+            cards.append(
+                {
+                    "category": card.get("category"),
+                    "title": card.get("title"),
+                    "detail": card.get("detail"),
+                    "doc_ids": doc_ids,
+                    "citations": citations,
+                }
+            )
+        return cards
 
     def _assign_detail_refs(self, candidates: Dict[str, List[Candidate]]) -> Dict[int, Candidate]:
         """给详情候选片段分配全局「来源 N」序号，返回 ref 索引。"""
@@ -585,7 +749,7 @@ class CompareService:
         """三阶段策略：逐篇要点抽取 → 对齐合并（冲突标注）→ 汇总成稿。"""
         import time as _time
 
-        self._assign_detail_refs(candidates)
+        ref_index = self._assign_detail_refs(candidates)
         llm = self._get_llm()
         debug: Dict[str, Any] = {"stages": {}}
 
@@ -649,10 +813,16 @@ class CompareService:
                     if candidates.get(doc)
                     else NO_EVIDENCE_TEXT
                 )
+        matrix = self._serialize_detail_matrix(aligned, docs, ref_index)
+        difference_cards = self._validate_detail_cards(
+            composed.get("difference_cards") or [], docs, ref_index
+        )
         return {
             "summaries": summaries,
             "conclusion": composed["conclusion"],
             "differences": composed["differences"],
+            "matrix": matrix,
+            "difference_cards": difference_cards,
         }
 
     def _analyze_detail_legacy(
@@ -729,7 +899,13 @@ class CompareService:
                 doc: (cands[0].text[:120] if cands else NO_EVIDENCE_TEXT)
                 for doc, cands in candidates.items()
             }
-            return {"summaries": summaries, "conclusion": "", "differences": []}
+            return {
+                "summaries": summaries,
+                "conclusion": "",
+                "differences": [],
+                "matrix": [],
+                "difference_cards": [],
+            }
 
         parsed_docs = {
             str(item.get("doc_id")): item
@@ -748,10 +924,39 @@ class CompareService:
             for x in _as_list(parsed.get("differences"))
             if str(x).strip()
         ]
+        raw_cards: List[Dict[str, Any]] = []
+        for item in _as_list(parsed.get("difference_cards")):
+            if not isinstance(item, dict):
+                continue
+            title = _scrub_hash_tokens(str(item.get("title") or "").strip())
+            detail = _scrub_hash_tokens(str(item.get("detail") or "").strip())
+            if not title or not detail:
+                continue
+            category = str(item.get("category") or "method").strip()
+            if category not in ("method", "metric", "reusable"):
+                category = "method"
+            refs: List[int] = []
+            for ref in _as_list(item.get("citations")):
+                try:
+                    refs.append(int(ref))
+                except (TypeError, ValueError):
+                    continue
+            raw_cards.append(
+                {
+                    "category": category,
+                    "title": title,
+                    "detail": detail,
+                    "doc_ids": [str(d) for d in _as_list(item.get("doc_ids"))],
+                    "citations": refs,
+                }
+            )
+        difference_cards = self._validate_detail_cards(raw_cards, docs, ref_index)
         return {
             "summaries": summaries,
             "conclusion": conclusion,
             "differences": [d for d in differences if d],
+            "matrix": [],
+            "difference_cards": difference_cards,
         }
 
     # ============================================================
@@ -1108,19 +1313,59 @@ class CompareService:
             ).fetchone()
         if row is None:
             raise ComparisonNotFoundError(f"对比记录不存在: {comparison_id}")
-        return _row_to_dict(row)
+        data = _row_to_dict(row)
+        result = data.get("result") or {}
+        doc_names = self._doc_name_map()
+        data["doc_names"] = [
+            doc_names.get(d, d) for d in data.get("doc_ids") or []
+        ]
+        # 扁平还原详情视图所需字段；legacy 老记录缺 matrix/卡片时空态降级
+        data["matrix"] = result.get("matrix") or []
+        data["conclusion"] = result.get("conclusion") or ""
+        data["differences"] = result.get("differences") or []
+        data["difference_cards"] = result.get("difference_cards") or []
+        data["alignment"] = result.get("alignment")
+        data["dimensions"] = result.get("dimensions") or data.get("dimensions") or []
+        data["docs"] = result.get("docs") or []
+        data["comparison_id"] = data["id"]
+        return data
 
     def list_recent(self, limit: int = 20) -> List[Dict[str, Any]]:
         settings = get_settings()
         limit = max(1, min(int(limit), settings.history_max_page_size))
         db.init_db(self._db_path)
+        doc_names = self._doc_name_map()
         with db.session(self._db_path) as conn:
             rows = conn.execute(
-                "SELECT id, doc_ids_json, dimensions_json, question, created_at "
+                "SELECT id, doc_ids_json, dimensions_json, question, created_at, result_json "
                 "FROM comparisons ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [_row_to_summary(row) for row in rows]
+        items: List[Dict[str, Any]] = []
+        for row in rows:
+            summary = _row_to_summary(row)
+            result = {}
+            try:
+                result = json.loads(dict(row).get("result_json") or "{}")
+            except (TypeError, ValueError):
+                result = {}
+            summary["doc_names"] = [
+                doc_names.get(d, d) for d in summary["doc_ids"]
+            ]
+            alignment = result.get("alignment") or {}
+            summary["alignment_score"] = alignment.get("overall")
+            items.append(summary)
+        return items
+
+    def _doc_name_map(self) -> Dict[str, str]:
+        """documents 表 doc_id → doc_name 映射；表缺失/读取失败返回空映射。"""
+        try:
+            with db.session(self._db_path) as conn:
+                rows = conn.execute("SELECT doc_id, doc_name FROM documents").fetchall()
+            return {str(r["doc_id"]): str(r["doc_name"] or "") for r in rows}
+        except Exception as exc:  # noqa: BLE001 - 映射缺失不阻断列表
+            logger.warning(f"读取文档名映射失败: {exc}")
+            return {}
 
 
 # ============================================================

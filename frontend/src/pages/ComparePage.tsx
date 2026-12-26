@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
 import {
   Check,
   ChevronDown,
   Columns2,
+  Copy,
   Download,
+  FileDown,
   FileJson,
   FileText,
-  FileDown,
+  History,
   Link2,
   Loader2,
   Plus,
@@ -16,23 +17,29 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react'
+import { useDocuments, useFeasibilityMatrix, exportRecord } from '@/api/queries'
 import {
-  useCompareDetail,
-  useCompareFeasibility,
-  useDocuments,
-  useFeasibilityMatrix,
-  exportRecord,
-} from '@/api/queries'
-import { API_BASE } from '@/api/http'
+  useCompareDetailApi,
+  useCompareListApi,
+  useCompareByIdApi,
+} from '@/api/compareApi'
+import { request } from '@/api/http'
 import type {
-  CompareEvidence,
+  AlignmentScore,
   CompareDetailResult,
+  CompareDocDetail,
+  CompareEvidence,
+  CompareSummary,
+  ComparisonMatrixRow,
+  DifferenceCard,
   ExportPayload,
+  FeasibilityComponents,
   FeasibilityResult,
-  FeasibilityMatrixItem,
 } from '@/api/types'
+import { useUiStore } from '@/store/uiStore'
+import { toast } from '@/store/toastStore'
+import { copyText } from '@/lib/download'
 import {
-  canProceedDetail,
   describeFeasibilityError,
   degradedNoteText,
   FEASIBILITY_SIGNAL_LABELS,
@@ -47,6 +54,36 @@ import {
   type DerivedCandidate,
 } from '@/lib/feasibilityMatrix'
 import '@/styles/compare-feasibility.css'
+import '@/styles/compare-ext.css'
+
+/** 一次最多勾选的文档数（与后端 compare_max_docs 对齐） */
+const MAX_DOCS = 4
+
+/** P-07 固定六选项；顺序即展示顺序，默认全选 */
+const DIMENSION_OPTIONS = [
+  '研究问题',
+  '核心方法',
+  '数据集',
+  '评价指标',
+  '主要结论',
+  '局限',
+] as const
+
+const CARD_CATEGORY_META: Record<
+  DifferenceCard['category'],
+  { label: string; cls: string }
+> = {
+  method: { label: '方法差异', cls: 'pill orange' },
+  metric: { label: '指标口径', cls: 'pill gray' },
+  reusable: { label: '可复用', cls: 'pill jade' },
+}
+
+const ALIGNMENT_ROWS: { key: keyof AlignmentScore['components']; label: string }[] = [
+  { key: 'method', label: '方法重合' },
+  { key: 'terminology', label: '术语一致' },
+  { key: 'metric', label: '指标可比' },
+  { key: 'conclusion', label: '结论互证' },
+]
 
 const PLACEHOLDERS = [
   { icon: <Columns2 size={18} />, title: '维度对齐表', desc: '研究问题 / 方法 / 数据集 / 指标 / 结论 / 局限，差异单元格橙色标出' },
@@ -64,7 +101,7 @@ const EXPORT_FORMATS = [
 function fileUrl(ev: CompareEvidence): string | null {
   if (!ev.doc_id) return null
   const page = ev.page_start ?? ev.page_end
-  return `${API_BASE}/documents/${encodeURIComponent(ev.doc_id)}/file${page != null ? `#page=${page}` : ''}`
+  return `${import.meta.env.VITE_API_BASE ?? '/api'}/documents/${encodeURIComponent(ev.doc_id)}/file${page != null ? `#page=${page}` : ''}`
 }
 
 function pageLabel(ev: CompareEvidence): string {
@@ -73,78 +110,71 @@ function pageLabel(ev: CompareEvidence): string {
   return `第 ${ev.page_start} 页`
 }
 
-interface SignalRow {
-  key: keyof typeof FEASIBILITY_SIGNAL_LABELS
-  label: string
-  value: number | null
+interface PrecheckState {
+  status: 'idle' | 'pending' | 'refused'
+  reason: string
+  score: number | null
+  threshold: number | null
+  components: FeasibilityComponents | null
+  degraded: boolean
 }
 
-/** 04 跨文档对比：整矩阵本地派生候选；通过预检后 POST /api/compare/detail 逐文档展示证据卡片、摘要与差异点 */
+const IDLE_PRECHECK: PrecheckState = {
+  status: 'idle',
+  reason: '',
+  score: null,
+  threshold: null,
+  components: null,
+  degraded: false,
+}
+
+interface ActiveCite {
+  docId: string
+  chunkId: string
+}
+
+/** 04 跨文档对比：选 2–4 篇 → 逐对可比性预检 → 生成对齐表 / 差异卡 / 对齐度；历史可回读还原 */
 export function ComparePage() {
   const navigate = useNavigate()
-  const { data: docs } = useDocuments({ pageSize: 100 })
-  const detailMutation = useCompareDetail()
+  const store = useUiStore()
+  const { data: docsEnv } = useDocuments({ pageSize: 100 })
+  const docs = useMemo(() => docsEnv?.items ?? [], [docsEnv])
+  const allDocIds = useMemo(() => docs.map((d) => d.doc_id), [docs])
+
+  const detailMutation = useCompareDetailApi()
+  const historyQuery = useCompareListApi(20)
 
   const [selected, setSelected] = useState<string[]>([])
+  const [dims, setDims] = useState<string[]>([...DIMENSION_OPTIONS])
   const [question, setQuestion] = useState('')
   const [detail, setDetail] = useState<CompareDetailResult | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [exporting, setExporting] = useState<string | null>(null)
-  const [feasibilityInput, setFeasibilityInput] = useState<{ leftDocId: string; rightDocId: string; nonce: number } | null>(null)
-  const [feasibilityError, setFeasibilityError] = useState<{ title: string; message: string } | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
+  const [capHint, setCapHint] = useState<string | null>(null)
+  const [precheck, setPrecheck] = useState<PrecheckState>(IDLE_PRECHECK)
   const [detailError, setDetailError] = useState<string | null>(null)
-  const [forceDetail, setForceDetail] = useState(false)
+  const [precheckError, setPrecheckError] = useState<{ title: string; message: string } | null>(null)
+  const [activeCite, setActiveCite] = useState<ActiveCite | null>(null)
+  const [restoringId, setRestoringId] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
 
-  const queryClient = useQueryClient()
   // 整矩阵快照：进页面拉一次；切换首篇只在本地索引派生，不发逐篇请求
   const matrixQuery = useFeasibilityMatrix()
   const matrix = matrixQuery.data ?? null
-  const MATRIX_KEY = ['compare', 'feasibility', 'matrix'] as const
-
-  // 版本比对：挂载后 / 每次提交前各比对一次；后端矩阵版本变化则失效重拉，避免页面开着用旧结论
-  const syncMatrixVersion = useCallback(async () => {
-    try {
-      const r = await fetch(`${API_BASE}/compare/feasibility/matrix`)
-      if (!r.ok) return
-      const latest = (await r.json()) as { matrix_version?: string }
-      if (matrix && latest.matrix_version && latest.matrix_version !== matrix.matrix_version) {
-        await queryClient.invalidateQueries({ queryKey: [...MATRIX_KEY] })
-      }
-    } catch {
-      // 离线 / 接口异常不阻断交互
-    }
-  }, [matrix, queryClient])
-
-  // 挂载后比对一次版本
-  useEffect(() => {
-    void syncMatrixVersion()
-  }, [syncMatrixVersion])
-  const allDocIds = useMemo(() => (docs ?? []).map((d) => d.doc_id), [docs])
   const index = useMemo(() => buildMatrixIndex(matrix?.items), [matrix])
 
-  // 五态状态机：EMPTY / EVALUATING / READY / SECOND_SELECTED（REFUSED 为覆盖视图）
-  const machine = resolveMachine(selected, matrix, allDocIds)
-
-  // EVALUATING 下记录被点击但未生效的意图，300ms 后给延迟提示
-  const [pendingIntent, setPendingIntent] = useState<string | null>(null)
-  const [evalHint, setEvalHint] = useState(false)
+  // L-12：挂载 / 文档清单加载后，把 store 里跨页勾选的文档同步进本地选择态（过滤悬空 id）
   useEffect(() => {
-    if (machine !== 'EVALUATING') {
-      setEvalHint(false)
-      setPendingIntent(null)
-      return
-    }
-    const timer = window.setTimeout(() => setEvalHint(true), 300)
-    return () => window.clearTimeout(timer)
-  }, [machine])
+    const known = new Set(allDocIds)
+    const synced = store.compareDocIds.filter((id) => known.has(id))
+    setSelected((prev) => (JSON.stringify(prev) !== JSON.stringify(synced) ? synced : prev))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.compareDocIds, allDocIds.join(',')])
 
-  const feasibility = useCompareFeasibility(feasibilityInput)
+  const syncStore = useCallback((ids: string[]) => store.setCompareDocIds(ids), [store])
 
-  const feasibilityData: FeasibilityResult | null = feasibility.data ?? null
-  const refused = feasibilityInput != null && feasibility.isSuccess && !forceDetail && feasibilityData != null && !feasibilityData.feasible
-  const prechecking = feasibilityInput != null && feasibility.isPending
-  const busy = prechecking || detailMutation.isPending
-
+  const machine = resolveMachine(selected, matrix, allDocIds)
   const pickIds = selected
 
   /** 本地派生某篇与首篇的结论（仅选一篇时） */
@@ -154,71 +184,127 @@ export function ComparePage() {
   }
 
   const toggle = (id: string) => {
-    // EVALUATING：其余卡片禁选，点击不改 selection，仅记录意图
-    if (machine === 'EVALUATING') {
-      setPendingIntent(id)
-      return
-    }
     if (selected.includes(id)) {
-      // 取消：回到 EMPTY；不清矩阵缓存，再选直接进 READY
-      setSelected((prev) => prev.filter((x) => x !== id))
+      const next = selected.filter((x) => x !== id)
+      setSelected(next)
+      syncStore(next)
       return
     }
-    if (selected.length >= 2) return
-    // 首篇已选中后，只有矩阵明确判为可比的卡片可点
+    // P-02：达上限拦截，给 capHint 提示不追加
+    if (selected.length >= MAX_DOCS) {
+      setCapHint(`最多选择 ${MAX_DOCS} 篇文档，已达上限`)
+      return
+    }
+    if (machine === 'EVALUATING') return
     if (selected.length === 1 && !isSelectable(candFor(id))) return
-    setSelected((prev) => [...prev, id])
+    const next = [...selected, id]
+    setSelected(next)
+    syncStore(next)
+    setCapHint(null)
   }
 
-  const highlightActive = machine === 'READY'
-  const canSubmit = pickIds.length >= 2 && !busy
-  const submitHint =
-    selected.length === 0
-      ? '请先选择第一篇文档'
-      : machine === 'EVALUATING'
-        ? '正在计算可比性，稍后再试'
-        : selected.length === 1
-          ? '请再选一篇可对比文档'
-          : ''
+  const toggleDim = (dim: string) => {
+    setDims((prev) => (prev.includes(dim) ? prev.filter((d) => d !== dim) : [...prev, dim]))
+  }
 
   const runDetail = async () => {
     if (pickIds.length < 2) return
     setDetailError(null)
     try {
-      const res = await detailMutation.mutateAsync({ docIds: pickIds, question: question.trim() || undefined })
+      const res = await detailMutation.mutateAsync({
+        docIds: pickIds,
+        question: question.trim() || undefined,
+        dimensions: dims,
+      })
       setDetail(res)
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : '对比详情请求失败，请重试。')
     }
   }
 
+  /** P-02：以首篇为基准逐对预检；任一对不可比则拦截，不发起详情请求 */
+  const precheckPairs = async (
+    ids: string[],
+  ): Promise<{ ok: boolean; verdict?: FeasibilityResult }> => {
+    const base = ids[0]
+    for (const other of ids.slice(1)) {
+      const res = await request<FeasibilityResult>('/compare/feasibility', {
+        method: 'POST',
+        body: { left_doc_id: base, right_doc_id: other },
+      })
+      if (!res.feasible) return { ok: false, verdict: res }
+    }
+    return { ok: true }
+  }
+
   const runCompare = async (force = false) => {
     if (pickIds.length < 2) return
     setDetail(null)
     setDetailError(null)
-    setFeasibilityError(null)
-    setForceDetail(force)
-    // 提交前再比对一次矩阵版本；后端 refresh 过则先重拉，避免用旧结论预检
-    await syncMatrixVersion()
+    setPrecheckError(null)
+    setExportError(null)
     if (force) {
       await runDetail()
       return
     }
-    // 先调预检；feasible=false 时不发起 /detail，由拒绝态承接
-    setFeasibilityInput({ leftDocId: pickIds[0], rightDocId: pickIds[1], nonce: Date.now() })
+    setPrecheck({ ...IDLE_PRECHECK, status: 'pending' })
+    try {
+      const verdict = await precheckPairs(pickIds)
+      if (!verdict.ok) {
+        const v = verdict.verdict!
+        setPrecheck({
+          status: 'refused',
+          reason: v.reason,
+          score: v.score,
+          threshold: v.threshold,
+          components: v.components,
+          degraded: v.degraded,
+        })
+        return
+      }
+      setPrecheck(IDLE_PRECHECK)
+      await runDetail()
+    } catch (err) {
+      setPrecheck(IDLE_PRECHECK)
+      setPrecheckError(describeFeasibilityError(err))
+    }
   }
 
-  // 预检通过后自动进入详情；未通过停留拒绝态，不触发详情请求
+  // ---- 历史回读（P-08）----
+  const restored = useCompareByIdApi(restoringId)
   useEffect(() => {
-    if (!feasibility.isSuccess || forceDetail || feasibility.data == null) return
-    if (canProceedDetail(feasibility.data, false)) void runDetail()
-  }, [feasibility.isSuccess, feasibility.data, forceDetail])
+    if (!restoringId || !restored.isSuccess || !restored.data) return
+    const d = restored.data as CompareDetailResult & {
+      doc_ids?: string[]
+      docs?: CompareDocDetail[]
+    }
+    const restoredDocs = d.docs ?? []
+    const ids = d.doc_ids ?? restoredDocs.map((doc) => doc.doc_id)
+    setDetail({
+      question: d.question ?? '',
+      collection: d.collection ?? '',
+      docs: restoredDocs,
+      conclusion: d.conclusion ?? '',
+      differences: d.differences ?? [],
+      matrix: d.matrix ?? [],
+      difference_cards: d.difference_cards ?? [],
+      alignment: d.alignment ?? null,
+      dimensions: d.dimensions ?? [],
+      comparison_id: d.comparison_id ?? restoringId,
+    })
+    setSelected(ids)
+    syncStore(ids)
+    setRestoringId(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoringId, restored.isSuccess])
 
-  // 预检失败：400 / 404 / 网络异常分别映射可读文案
-  useEffect(() => {
-    if (feasibility.isError) setFeasibilityError(describeFeasibilityError(feasibility.error))
-  }, [feasibility.isError, feasibility.error])
+  const openHistory = (id: string) => {
+    setRestoringId(id)
+    setDetailError(null)
+    setPrecheckError(null)
+  }
 
+  // ---- 导出（P-01：try/catch，成功才关菜单，失败在结果区顶部显示错误 + 重试）----
   const buildPayload = (format: 'md' | 'json' | 'pdf'): ExportPayload => {
     const citations = (detail?.docs ?? []).flatMap((d) =>
       d.evidences.map((ev) => ({
@@ -240,7 +326,14 @@ export function ComparePage() {
       answer: detail?.conclusion || '',
       citations,
       comparison: detail
-        ? { conclusion: detail.conclusion, differences: detail.differences, docs: detail.docs }
+        ? ({
+            conclusion: detail.conclusion,
+            differences: detail.differences,
+            docs: detail.docs,
+            matrix: detail.matrix ?? [],
+            alignment: detail.alignment,
+            dimensions: detail.dimensions ?? dims,
+          } as ExportPayload['comparison'])
         : null,
     }
   }
@@ -248,46 +341,66 @@ export function ComparePage() {
   const onExport = async (format: 'md' | 'json' | 'pdf') => {
     if (!detail || exporting) return
     setExporting(format)
+    setExportError(null)
     try {
       await exportRecord(buildPayload(format))
-    } catch {
-      // 下载失败不打断页面；错误由请求层兜底
+      setExportOpen(false)
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : '导出失败，请重试')
     } finally {
       setExporting(null)
-      setExportOpen(false)
     }
   }
 
-  // 选中两篇的矩阵结论（拒绝态 / 信号行的兜底来源）
-  const pairVerdict: FeasibilityMatrixItem | undefined =
+  const onCopyConclusion = async () => {
+    if (!detail?.conclusion) return
+    const ok = await copyText(detail.conclusion)
+    if (ok) {
+      setCopied(true)
+      toast('已复制结论')
+      window.setTimeout(() => setCopied(false), 1600)
+    } else {
+      toast('复制失败', 'warn')
+    }
+  }
+
+  const pairVerdict =
     selected.length === 2 ? getPair(index, selected[0], selected[1]) : undefined
 
-  const signalRows: SignalRow[] = useMemo(() => {
-    if (feasibilityData) {
-      return [
-        { key: 'topic_cosine', label: FEASIBILITY_SIGNAL_LABELS.topic_cosine, value: feasibilityData.components.topic_cosine },
-        { key: 'discipline_match', label: FEASIBILITY_SIGNAL_LABELS.discipline_match, value: feasibilityData.components.discipline_match },
-        { key: 'term_overlap', label: FEASIBILITY_SIGNAL_LABELS.term_overlap, value: feasibilityData.components.term_overlap },
-      ]
-    }
-    if (pairVerdict) {
-      return [
-        { key: 'topic_cosine', label: FEASIBILITY_SIGNAL_LABELS.topic_cosine, value: pairVerdict.cos_theme },
-        { key: 'discipline_match', label: FEASIBILITY_SIGNAL_LABELS.discipline_match, value: pairVerdict.discipline_agree },
-        { key: 'term_overlap', label: FEASIBILITY_SIGNAL_LABELS.term_overlap, value: pairVerdict.term_jaccard },
-      ]
-    }
-    return []
-  }, [feasibilityData, pairVerdict])
+  const signalRows = useMemo(() => {
+    const components: FeasibilityComponents | null =
+      precheck.components ?? (pairVerdict as unknown as FeasibilityComponents) ?? null
+    if (!components) return []
+    return [
+      { key: 'topic_cosine', label: FEASIBILITY_SIGNAL_LABELS.topic_cosine, value: components.topic_cosine },
+      { key: 'discipline_match', label: FEASIBILITY_SIGNAL_LABELS.discipline_match, value: components.discipline_match },
+      { key: 'term_overlap', label: FEASIBILITY_SIGNAL_LABELS.term_overlap, value: components.term_overlap },
+    ]
+  }, [precheck.components, pairVerdict])
 
-  const degradedNote = feasibilityData
-    ? degradedNoteText(feasibilityData.degraded)
-    : pairVerdict
-      ? degradedNoteText(pairVerdict.degraded)
-      : null
+  const degradedNote = precheckError ? null : degradedNoteText(precheck.degraded || pairVerdict?.degraded || false)
 
-  const hasResult = detail && detail.docs.length > 0
-  const matrixRefreshing = matrix?.refreshing ?? false
+  const hasResult = !!detail && detail.docs.length > 0
+  const busy = precheck.status === 'pending' || detailMutation.isPending
+  const alignment = detail?.alignment ?? null
+  const diffCards = detail?.difference_cards ?? []
+
+  const alignPct = (v: number | null | undefined): string =>
+    v == null ? '—' : `${Math.round(v * 100)}%`
+
+  const renderCiteBadges = (
+    citations: { doc_id: string; chunk_id?: string; ref?: number; index?: number }[],
+  ) =>
+    citations.map((c, i) => (
+      <button
+        key={`${c.chunk_id ?? c.ref ?? c.index}-${i}`}
+        className="cite"
+        onClick={() => setActiveCite({ docId: c.doc_id, chunkId: c.chunk_id ?? '' })}
+        title="定位右侧原文证据"
+      >
+        {c.ref ?? c.index ?? i + 1}
+      </button>
+    ))
 
   return (
     <section className="view cmp-view">
@@ -330,17 +443,18 @@ export function ComparePage() {
         </div>
       </div>
 
+      {/* P-09 / P-02 选择区 */}
       <div className="cmp-picker">
-        {(docs ?? []).length === 0 && <span className="cmp-empty">暂无可选文档</span>}
-        {(docs ?? []).map((p) => {
+        {docs.length === 0 && <span className="cmp-empty">暂无可选文档</span>}
+        {docs.map((p) => {
           const on = pickIds.includes(p.doc_id)
           const cand = candFor(p.doc_id)
-          const blocked = highlightActive && cand?.state === 'blocked'
-          const unknown = highlightActive && cand?.state === 'unknown'
+          const blocked = machine === 'READY' && cand?.state === 'blocked'
+          const unknown = machine === 'READY' && cand?.state === 'unknown'
           const cls = [
             'pick',
             on ? 'on' : '',
-            highlightActive && !on && cand != null
+            machine === 'READY' && !on && cand != null
               ? cand.state === 'feasible'
                 ? 'pick--feasible'
                 : cand.state === 'blocked'
@@ -369,21 +483,35 @@ export function ComparePage() {
             </div>
           )
         })}
-        <div className="pick add">
+        <div className="pick add" onClick={() => navigate('/library', { state: { intent: 'upload' } })}>
           <Plus size={15} />
           添加文档
         </div>
-        <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--ink-4)' }}>
-          已选 {pickIds.length} 篇
+        <span className="cmp-picker-meta">
+          已选 {pickIds.length}/{MAX_DOCS} 篇 · 对比维度 {dims.length} 项
         </span>
       </div>
 
-      {machine === 'EVALUATING' && evalHint && (
+      {capHint && (
         <div className="cmp-eval-hint" role="status">
-          <Loader2 size={13} className="spin" />
-          正在后台计算可比性，候选卡片稍后解锁{pendingIntent ? `（已记录待选：${pendingIntent.slice(0, 8)}…）` : ''}
+          <ShieldAlert size={13} />
+          {capHint}
         </div>
       )}
+
+      {/* P-07 维度选择 chips */}
+      <div className="cmp-dim-row">
+        {DIMENSION_OPTIONS.map((dim) => (
+          <button
+            key={dim}
+            className={`dim-chip${dims.includes(dim) ? ' on' : ''}`}
+            onClick={() => toggleDim(dim)}
+            aria-pressed={dims.includes(dim)}
+          >
+            {dim}
+          </button>
+        ))}
+      </div>
 
       <div className="cmp-question-row">
         <input
@@ -395,89 +523,120 @@ export function ComparePage() {
         <button
           className="btn primary cmp-run"
           onClick={() => void runCompare()}
-          disabled={!canSubmit || machine === 'EVALUATING'}
+          disabled={pickIds.length < 2 || busy}
         >
           {detailMutation.isPending ? <Loader2 size={16} className="spin" /> : <Columns2 size={16} />}
-          {selected.length === 0 ? '请先选择第一篇文档' : selected.length === 1 ? '请再选一篇文档' : '开始对比'}
+          {pickIds.length === 0 ? '请先选择第一篇文档' : pickIds.length === 1 ? '请再选一篇文档' : '开始对比'}
         </button>
-        {submitHint && (
-          <span className="cmp-run-hint" role="status">
-            {submitHint}
-          </span>
-        )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '6px 0 16px' }}>
+      {exportError && (
+        <div className="inline-error" role="alert">
+          <span>导出失败：{exportError}</span>
+          <button onClick={() => void onExport((exporting as 'md' | 'json' | 'pdf') ?? 'md')}>重试</button>
+        </div>
+      )}
+
+      <div className="cmp-status-bar">
         <span className="stage-badge">
           {hasResult
             ? `命中片段 ${detail!.docs.reduce((n, d) => n + d.evidence_count, 0)} 段`
-            : refused
+            : precheck.status === 'refused'
               ? '未通过可比性预检'
-              : matrixRefreshing
-                ? '矩阵正在补算，部分候选暂不可选'
+              : busy
+                ? '正在预检 / 生成对比…'
                 : '对比结果待后端返回'}
         </span>
-        {!hasResult && (
-          <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-            候选结论来自整矩阵快照{' '}
-            <code style={{ fontFamily: 'var(--mono)' }}>GET /api/compare/feasibility/matrix</code>
-            {matrix?.matrix_version ? `（v${matrix.matrix_version.slice(0, 8)}）` : ''}
+        {hasResult && (
+          <span className="cmp-alignment-head">
+            对比维度 {(detail?.dimensions?.length ?? dims.length)} 项
           </span>
+        )}
+        {alignment?.overall != null && (
+          <span className="cmp-alignment-head">总体对齐度 {alignPct(alignment.overall)}</span>
         )}
       </div>
 
       {hasResult ? (
         <div className="cmp-detail">
           <div className="cmp-cols">
-            {detail!.docs.map((doc) => (
-              <div className="cmp-doc" key={doc.doc_id}>
-                <div className="cmp-doc-head">
-                  <span className="cmp-doc-name" title={doc.doc_name}>{doc.doc_name}</span>
-                  <span className="cmp-doc-count">{doc.evidence_count} 段证据</span>
-                </div>
-                <div className="cmp-doc-summary">{doc.summary}</div>
-
-                {doc.found ? (
-                  <div className="ev-list">
-                    {doc.evidences.map((ev) => (
-                      <div className="ev-card" key={ev.chunk_id}>
-                        <div className="ev-meta">
-                          <span className="ev-page">p.{ev.page_start ?? ev.page_end ?? '—'}</span>
-                          <span className="ev-path">{ev.section_path || ev.section_title || '未标注章节'}</span>
-                          <span className="ev-score">{ev.score.toFixed(2)}</span>
-                        </div>
-                        <div className="ev-text">{ev.text}</div>
-                        <div className="ev-foot">
-                          {fileUrl(ev) && (
-                            <a
-                              className="ev-link"
-                              href={fileUrl(ev) ?? '#'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              <Link2 size={12} />
-                              打开原文（{pageLabel(ev)}）
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="ev-empty">该文档在本题下未检索到有效证据</div>
-                )}
+            {/* P-03 维度对齐表 */}
+            {detail!.matrix && detail!.matrix.length > 0 ? (
+              <div className="card cmp-table-card">
+                <table className="cmp-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 132 }}>对比维度</th>
+                      {detail!.docs.map((doc) => (
+                        <th key={doc.doc_id}>{doc.doc_name}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail!.matrix.map((row: ComparisonMatrixRow) => {
+                      const rowConflict = row.cells.some((c) => c.conflict)
+                      return (
+                        <tr key={row.dimension} className={rowConflict ? 'conflict-row' : ''}>
+                          <th>{row.dimension}</th>
+                          {row.cells.map((cell) => (
+                            <td key={cell.doc_id} className={cell.found ? '' : 'cell-empty'}>
+                              <div className="cell-text">{cell.found ? cell.text : '未提及'}</div>
+                              {cell.citations.length > 0 && (
+                                <div className="cell-cites">{renderCiteBadges(cell.citations)}</div>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
-            ))}
-          </div>
+            ) : (
+              <div className="card cmp-empty-block">本记录未保存对齐表（旧记录降级展示）</div>
+            )}
 
-          <aside className="cmp-rail">
-            <div className="sum-card">
-              <div className="lbl">对比结论</div>
-              <p>{detail!.conclusion || '暂无总体结论'}</p>
-            </div>
-            <div className="cmp-diff-card">
-              <div className="lbl">差异点 · {detail!.differences.length}</div>
-              {detail!.differences.length > 0 ? (
+            {/* P-04 差异卡 / 回退旧列表 */}
+            <div className="cmp-diff-section">
+              <div className="cmp-section-head">
+                <span className="eyebrow">CONFLICT & GAP</span>
+                <span className="cmp-section-line" />
+                <span className="cmp-section-count">
+                  {diffCards.length > 0 ? `${diffCards.length} 处差异 · 均附原文` : `${detail!.differences.length} 处差异`}
+                </span>
+              </div>
+              {diffCards.length > 0 ? (
+                <div className="diff-cards">
+                  {diffCards.map((card, i) => {
+                    const meta = CARD_CATEGORY_META[card.category] ?? CARD_CATEGORY_META.method
+                    return (
+                      <div className="diff" key={i}>
+                        <div className="diff-top">
+                          <span className={meta.cls}>{meta.label}</span>
+                          <b>{card.title}</b>
+                        </div>
+                        <p>{card.detail}</p>
+                        {card.citations.length > 0 && (
+                          <div className="srcs">
+                            {card.citations.map((c, ci) => (
+                              <button
+                                key={ci}
+                                className="cite"
+                                onClick={() => setActiveCite({ docId: c.doc_id, chunkId: '' })}
+                              >
+                                {ci + 1}
+                              </button>
+                            ))}
+                            <span className="cite-note">
+                              {card.doc_ids.map((id) => detail!.docs.find((d) => d.doc_id === id)?.doc_name ?? id).join(' · ')}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : detail!.differences.length > 0 ? (
                 <ul className="cmp-diff-list">
                   {detail!.differences.map((d, i) => (
                     <li key={i}>
@@ -490,9 +649,91 @@ export function ComparePage() {
                 <div className="ev-empty">暂无标注差异</div>
               )}
             </div>
+
+            {/* 逐文档证据（右侧联动定位） */}
+            <div className="cmp-doc-columns">
+              {detail!.docs.map((doc) => (
+                <div className="cmp-doc" key={doc.doc_id}>
+                  <div className="cmp-doc-head">
+                    <span className="cmp-doc-name" title={doc.doc_name}>{doc.doc_name}</span>
+                    <span className="cmp-doc-count">{doc.evidence_count} 段证据</span>
+                  </div>
+                  <div className="cmp-doc-summary">{doc.summary}</div>
+                  {doc.found ? (
+                    <div className="ev-list">
+                      {doc.evidences.map((ev) => (
+                        <div
+                          className={`ev-card${activeCite && activeCite.docId === doc.doc_id && (!activeCite.chunkId || activeCite.chunkId === ev.chunk_id) ? ' active' : ''}`}
+                          key={ev.chunk_id}
+                        >
+                          <div className="ev-meta">
+                            <span className="ev-page">p.{ev.page_start ?? ev.page_end ?? '—'}</span>
+                            <span className="ev-path">{ev.section_path || ev.section_title || '未标注章节'}</span>
+                            <span className="ev-score">{ev.score.toFixed(2)}</span>
+                          </div>
+                          <div className="ev-text">{ev.text}</div>
+                          <div className="ev-foot">
+                            {fileUrl(ev) && (
+                              <a className="ev-link" href={fileUrl(ev) ?? '#'} target="_blank" rel="noopener noreferrer">
+                                <Link2 size={12} />
+                                打开原文（{pageLabel(ev)}）
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="ev-empty">该文档在本题下未检索到有效证据</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <aside className="cmp-rail">
+            {/* 结论卡：复制结论 */}
+            <div className="sum-card">
+              <div className="lbl">对比结论</div>
+              <p>{detail!.conclusion || '暂无总体结论'}</p>
+              <div className="divider" />
+              <div className="sum-actions">
+                <button
+                  className="btn sm primary"
+                  disabled={!detail!.conclusion}
+                  onClick={() => void onCopyConclusion()}
+                >
+                  <Copy size={13} />
+                  {copied ? '已复制结论' : '复制结论'}
+                </button>
+              </div>
+            </div>
+
+            {/* P-05 维度对齐度：分数后端算，前端只做 0~1 → 百分比映射；缺信号显「—」 */}
+            <div className="card align-card">
+              <div className="lbl">维度对齐度</div>
+              <div className="bars">
+                {ALIGNMENT_ROWS.map((row) => {
+                  const value = alignment?.components?.[row.key] ?? null
+                  return (
+                    <div className="bar-row" key={row.key}>
+                      <span>{row.label}</span>
+                      <span className="track">
+                        {value != null && <i style={{ width: `${Math.round(value * 100)}%` }} />}
+                      </span>
+                      <span className="v">{alignPct(value)}</span>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="align-overall">
+                总体 <b>{alignment?.overall == null ? '—' : alignPct(alignment.overall)}</b>
+              </div>
+              <div className="cmp-hint">对齐度由片段级语义相似度计算，仅供参考</div>
+            </div>
           </aside>
         </div>
-      ) : refused ? (
+      ) : precheck.status === 'refused' ? (
         <div className="cmp-refuse">
           <div className="cmp-refuse-head">
             <span className="cmp-refuse-ico">
@@ -500,11 +741,10 @@ export function ComparePage() {
             </span>
             <div>
               <span className="eyebrow">COMPARABILITY · 可比性预检</span>
-              <h2 className="cmp-refuse-title">这两篇不适合直接对比</h2>
-              <p className="cmp-refuse-reason">{feasibilityData.reason}</p>
+              <h2 className="cmp-refuse-title">所选文档不适合直接对比</h2>
+              <p className="cmp-refuse-reason">{precheck.reason}</p>
             </div>
           </div>
-
           <div className="cmp-signals">
             {signalRows.map((row) => (
               <div className="sig-row" key={row.key}>
@@ -516,15 +756,12 @@ export function ComparePage() {
               </div>
             ))}
           </div>
-
           <div className="cmp-refuse-meta">
-            <span>合成分 <b>{feasibilityData.score.toFixed(4)}</b></span>
+            <span>合成分 <b>{precheck.score?.toFixed(4) ?? '—'}</b></span>
             <span className="cmp-refuse-sep" />
-            <span>阈值 <b>{feasibilityData.threshold.toFixed(4)}</b></span>
+            <span>阈值 <b>{precheck.threshold?.toFixed(4) ?? '—'}</b></span>
           </div>
-
           {degradedNote && <div className="cmp-refuse-degraded">{degradedNote}</div>}
-
           <div className="cmp-refuse-actions">
             <button className="btn primary" onClick={() => navigate('/library')}>
               换一篇试试
@@ -534,11 +771,11 @@ export function ComparePage() {
             </button>
           </div>
         </div>
-      ) : feasibilityError ? (
+      ) : precheckError ? (
         <div className="cmp-error">
-          <div className="cmp-error-title">{feasibilityError.title}</div>
-          <p>{feasibilityError.message}</p>
-          <button className="btn sm" onClick={() => void feasibility.refetch()}>
+          <div className="cmp-error-title">{precheckError.title}</div>
+          <p>{precheckError.message}</p>
+          <button className="btn sm" onClick={() => void runCompare()}>
             <RefreshCw size={13} />
             重试
           </button>
@@ -569,6 +806,55 @@ export function ComparePage() {
           ))}
         </div>
       )}
+
+      {/* P-08 历史对比列表 */}
+      <HistoryList items={historyQuery.data ?? []} activeId={restoringId} onOpen={openHistory} />
     </section>
   )
+}
+
+/** 历史对比列表：文档名 · 维度数 · 对齐分 · 时间；点击回读还原整页 */
+function HistoryList({
+  items,
+  activeId,
+  onOpen,
+}: {
+  items: CompareSummary[]
+  activeId: string | null
+  onOpen: (id: string) => void
+}) {
+  if (items.length === 0) return null
+  return (
+    <div className="cmp-history">
+      <div className="cmp-section-head">
+        <History size={14} />
+        <span className="eyebrow">HISTORY · 历史对比</span>
+        <span className="cmp-section-line" />
+      </div>
+      <div className="cmp-history-list">
+        {items.map((item) => (
+          <button
+            key={item.id}
+            className={`cmp-history-item${activeId === item.id ? ' on' : ''}`}
+            onClick={() => onOpen(item.id)}
+          >
+            <span className="cmp-history-docs">
+              {(item.doc_names ?? []).length > 0 ? (item.doc_names ?? []).join('、') : item.doc_ids.join('、')}
+            </span>
+            <span className="cmp-history-meta">
+              {item.dimensions.length} 项维度
+              {item.alignment_score != null && ` · 对齐 ${Math.round(item.alignment_score * 100)}%`}
+              {item.created_at && ` · ${formatTime(item.created_at)}`}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }

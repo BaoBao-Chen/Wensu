@@ -490,14 +490,20 @@ def compose_detail(
         "{\n"
         '  "docs": [{"doc_id": "文档id", "summary": "该篇结论摘要（含必要 [来源 N]）"}],\n'
         '  "conclusion": "跨文档总体结论",\n'
-        '  "differences": ["差异点1", "差异点2"]\n'
+        '  "differences": ["差异点1", "差异点2"],\n'
+        '  "difference_cards": [\n'
+        '    {"category": "method|metric|reusable", "title": "一句话标题",\n'
+        '     "detail": "展开说明", "doc_ids": ["文档id"], "citations": [来源编号整数]}\n'
+        "  ]\n"
         "}\n"
         "要求：\n"
         "1. 每篇都要给出摘要；对齐结果中无事实的篇目写“该文档未提及相关内容”。\n"
         "2. 结论与差异点中凡涉及某一篇，必须写出该篇文档名（见【文档清单】），"
         "单篇事实句以篇名开头，禁止省略主语、禁止只写“一篇/另一篇”。\n"
         "3. 标注为【冲突】的维度，差异点里必须保留分歧表述，不得把两篇抵触说法合并。\n"
-        "4. 引用编号沿用对齐事实中的编号，不得编造。"
+        "4. 引用编号沿用对齐事实中的编号，不得编造。\n"
+        "5. difference_cards 按三类聚合：method=方法/思路差异，metric=指标口径/评价方式不可直接比较，"
+        "reusable=对方可借鉴复用的内容；没有对应内容就给空数组。"
     )
     from langchain_core.messages import HumanMessage, SystemMessage  # noqa: WPS433
 
@@ -525,9 +531,49 @@ def compose_detail(
         for x in _as_list(parsed.get("differences"))
         if str(x).strip()
     ]
+    difference_cards = _parse_difference_cards(parsed.get("difference_cards"), docs)
     return {
         "summaries": summaries,
         "conclusion": conclusion,
         "differences": [d for d in differences if d],
+        "difference_cards": difference_cards,
         "aligned": aligned,
     }
+
+
+_VALID_CARD_CATEGORIES = {"method", "metric", "reusable"}
+
+
+def _parse_difference_cards(raw: Any, docs: List[str]) -> List[Dict[str, Any]]:
+    """解析阶段 3 输出的差异卡；分类非法回退 method，引用编号由服务层按 ref_index 归位。"""
+    cards: List[Dict[str, Any]] = []
+    valid_docs = set(docs)
+    for item in _as_list(raw):
+        if not isinstance(item, dict):
+            continue
+        title = _scrub(str(item.get("title") or "").strip())
+        detail = _scrub(str(item.get("detail") or "").strip())
+        if not title or not detail:
+            continue
+        category = str(item.get("category") or "").strip()
+        if category not in _VALID_CARD_CATEGORIES:
+            category = "method"
+        doc_ids = [
+            str(d) for d in _as_list(item.get("doc_ids")) if str(d) in valid_docs
+        ]
+        refs: List[int] = []
+        for ref in _as_list(item.get("citations")):
+            try:
+                refs.append(int(ref))
+            except (TypeError, ValueError):
+                continue
+        cards.append(
+            {
+                "category": category,
+                "title": title,
+                "detail": detail,
+                "doc_ids": doc_ids,
+                "citations": refs,
+            }
+        )
+    return cards
