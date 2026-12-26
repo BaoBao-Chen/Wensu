@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Sequence, Tuple
 
@@ -36,6 +37,7 @@ class RerankOutcome:
     degraded: bool = False
     reason: str = ""
     latency_ms: float = 0.0
+    tokens: int = 0  # P7-rerank: 接口返回的计费 token 数（成本台账用，无则 0）
 
     def top(self, k: int) -> List[Tuple[int, float]]:
         return self.order[: max(1, k)]
@@ -104,6 +106,10 @@ class SiliconFlowReranker(BaseReranker):
         timeout_seconds: float = 8.0,
         max_retries: int = 0,
         client: Optional[Any] = None,
+        # P7-rerank 工程优化：默认值与线上现状完全一致，关闭即等价旧行为
+        max_chars_per_doc: int = 0,
+        batch_size: int = 0,
+        concurrency: int = 1,
     ):
         if not api_key or not api_key.strip():
             raise ValueError("重排需要有效的 API Key（RERANK_API_KEY 或 EMBEDDING_API_KEY）")
@@ -113,6 +119,18 @@ class SiliconFlowReranker(BaseReranker):
         self.timeout_seconds = timeout_seconds
         self.max_retries = max_retries
         self._client = client  # 测试注入
+        # P7-rerank: 单条文档截断字符数（0=不截断）；单请求文档条数（0=全部一批）；
+        # 分批并发线程数（1=串行）。三项只影响请求切分与文本长度，不改打分口径。
+        self.max_chars_per_doc = int(max_chars_per_doc or 0)
+        self.batch_size = int(batch_size or 0)
+        self.concurrency = max(1, int(concurrency or 1))
+
+    # ---- P7-rerank 文本截断（纯函数，便于单测）----
+    @staticmethod
+    def _truncate(text: str, limit: int) -> str:
+        if limit <= 0:
+            return text
+        return text if len(text) <= limit else text[:limit]
 
     # ---- HTTP ----
     def _post(self, payload: dict) -> dict:
@@ -142,31 +160,76 @@ class SiliconFlowReranker(BaseReranker):
         except Exception as exc:  # pragma: no cover
             raise RerankError(f"重排接口返回非 JSON: {exc}") from exc
 
+    def _batch_slices(self, truncated: List[str]) -> List[Tuple[int, List[str]]]:
+        if self.batch_size > 0:
+            return [
+                (i, truncated[i : i + self.batch_size])
+                for i in range(0, len(truncated), self.batch_size)
+            ]
+        return [(0, truncated)] if truncated else []
+
+    def _post_batch(
+        self,
+        query: str,
+        batch: List[str],
+        batch_offset: int,
+        top_n: Optional[int],
+    ) -> Tuple[List[Tuple[int, float]], int]:
+        payload: dict = {
+            "model": self.model,
+            "query": query,
+            "documents": batch,
+            "return_documents": False,
+        }
+        if top_n:
+            payload["top_n"] = int(top_n)
+        data = self._post(payload)
+        order = self._parse(data, len(batch), batch_offset)
+        tokens = _extract_tokens(data)
+        return order, tokens
+
     def rerank(
         self, query: str, documents: Sequence[str], top_n: Optional[int] = None
     ) -> RerankOutcome:
         if not documents:
             return RerankOutcome(order=[], model=self.model)
 
-        payload: dict = {
-            "model": self.model,
-            "query": query,
-            "documents": list(documents),
-            "return_documents": False,
-        }
-        if top_n:
-            payload["top_n"] = int(top_n)
+        truncated = [
+            self._truncate(str(doc), self.max_chars_per_doc) for doc in documents
+        ]
+        slices = self._batch_slices(truncated)
 
         started = time.perf_counter()
         last_error: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
             try:
-                data = self._post(payload)
-                order = self._parse(data, len(documents))
+                orders: List[Tuple[int, float]] = []
+                tokens = 0
+                if self.concurrency > 1 and len(slices) > 1:
+                    with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
+                        futures = [
+                            executor.submit(self._post_batch, query, batch, offset, top_n)
+                            for offset, batch in slices
+                        ]
+                        for fut in futures:
+                            batch_order, batch_tokens = fut.result()
+                            orders.extend(batch_order)
+                            tokens += batch_tokens
+                else:
+                    for offset, batch in slices:
+                        batch_order, batch_tokens = self._post_batch(
+                            query, batch, offset, top_n
+                        )
+                        orders.extend(batch_order)
+                        tokens += batch_tokens
+                orders.sort(key=lambda x: x[1], reverse=True)
+                if top_n:
+                    orders = orders[: int(top_n)]
                 return RerankOutcome(
-                    order=order,
+                    order=orders,
                     model=self.model,
                     latency_ms=(time.perf_counter() - started) * 1000,
+                    tokens=tokens,
                 )
             except Exception as exc:  # 含 requests 超时 / RerankError
                 last_error = exc
@@ -174,7 +237,9 @@ class SiliconFlowReranker(BaseReranker):
         raise RerankError(str(last_error) if last_error else "重排失败")
 
     @staticmethod
-    def _parse(data: dict, n_docs: int) -> List[Tuple[int, float]]:
+    def _parse(
+        data: dict, n_docs: int, batch_offset: int = 0
+    ) -> List[Tuple[int, float]]:
         results = data.get("results")
         if not isinstance(results, list) or not results:
             raise RerankError("重排返回缺少 results 字段")
@@ -192,7 +257,7 @@ class SiliconFlowReranker(BaseReranker):
             val = float(score)
             if val < 0.0 or val > 1.0:
                 val = 1.0 / (1.0 + math.exp(-val))
-            order.append((idx, round(val, 6)))
+            order.append((batch_offset + idx, round(val, 6)))
         order.sort(key=lambda x: x[1], reverse=True)
         return order
 
@@ -200,6 +265,16 @@ class SiliconFlowReranker(BaseReranker):
 def _short(text: str, limit: int = 160) -> str:
     text = (text or "").replace("\n", " ")
     return text[:limit]
+
+
+def _extract_tokens(data: dict) -> int:
+    """从重排响应里取计费 token；兼容 ``tokens`` 为 dict / 数值 / 缺失三种形态"""
+    raw = (data.get("meta") or {}).get("tokens")
+    if isinstance(raw, dict):
+        return int(raw.get("input_tokens", 0) or 0) + int(raw.get("output_tokens", 0) or 0)
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    return 0
 
 
 def build_reranker() -> Optional[BaseReranker]:
@@ -222,4 +297,8 @@ def build_reranker() -> Optional[BaseReranker]:
         model=settings.rerank_model,
         timeout_seconds=settings.rerank_timeout_seconds,
         max_retries=settings.rerank_max_retries,
+        # P7-rerank 工程优化：默认配置即线上现状；getattr 兼容旧测试桩配置
+        max_chars_per_doc=getattr(settings, "rerank_max_chars_per_doc", 0),
+        batch_size=getattr(settings, "rerank_batch_size", 0),
+        concurrency=getattr(settings, "rerank_concurrency", 1),
     )
