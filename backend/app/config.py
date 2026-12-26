@@ -121,6 +121,39 @@ class Settings(BaseSettings):
         description="支撑闸是否把「答案含无法溯源的具体数值」也计为支撑不足",
     )
 
+    # ---- 第 1 层：实体—属性共现闸（生成前，确定性，不调 LLM）----
+    # 总开关默认关闭：不静默改变线上默认行为；标定达标后显式打开。
+    entity_attr_gate_enabled: bool = Field(
+        default=False,
+        description="实体-属性近距离共现核验：问题索要的属性在证据中无共现时直接拒答；默认关闭",
+    )
+    entity_attr_window_chars: int = Field(
+        default=40,
+        ge=5,
+        le=200,
+        description="实体与属性允许的最大字符距离（同句或紧邻窗口），超出则视为未共现",
+    )
+    entity_attr_require_value_token: bool = Field(
+        default=False,
+        description="共现核验是否要求属性附近出现值型 token（数字/百分比/金额/型号串）",
+    )
+
+    # ---- 第 2 层：原子 claim 逐条支撑核验（生成后，调 LLM 结构化判定）----
+    claim_verify_enabled: bool = Field(
+        default=False,
+        description="答案拆成原子 claim 逐条判定 supported/partial/unsupported；默认关闭",
+    )
+    claim_min_supported_ratio: float = Field(
+        default=0.66,
+        ge=0.0,
+        le=1.0,
+        description="claim 支撑率阈值：supported=1 / partial=0.5 / unsupported=0，低于该值判支撑不足",
+    )
+    claim_reject_on_unsupported: bool = Field(
+        default=True,
+        description="claim 闸是否把「存在 unsupported 原子 claim」也计为支撑不足",
+    )
+
     # ---- 重排（SiliconFlow /v1/rerank）----
     rerank_enabled: bool = Field(default=True, description="是否启用语义重排")
     rerank_model: str = Field(

@@ -37,10 +37,11 @@ REFUSAL_PREFIX_CHARS = 40
 GATE = "gate"
 ANSWER = "answer"
 SUPPORT = "support"
+ENTITY_ATTR = "entity_attr"
 NONE = "none"
 
 # 全部合法拒答来源（供校验/评测侧做白名单判断）
-REFUSAL_SOURCES: tuple[str, ...] = (GATE, ANSWER, SUPPORT, NONE)
+REFUSAL_SOURCES: tuple[str, ...] = (GATE, ANSWER, SUPPORT, ENTITY_ATTR, NONE)
 
 
 def looks_refusal(answer: Optional[str]) -> bool:
@@ -55,10 +56,14 @@ def classify_refusal(
     gate_refused: bool,
     answer: Optional[str],
     support_refused: bool = False,
+    entity_attr_refused: bool = False,
 ) -> str:
-    """给出 ``refused_by``：gate（无证据）> answer（模型文本拒答）> support（支撑闸）> none"""
+    """给出 ``refused_by``：gate（无证据）> entity_attr（实体-属性共现闸）>
+    answer（模型文本拒答）> support（支撑闸）> none"""
     if gate_refused:
         return GATE
+    if entity_attr_refused:
+        return ENTITY_ATTR
     if looks_refusal(answer):
         return ANSWER
     if support_refused:

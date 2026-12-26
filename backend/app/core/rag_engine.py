@@ -20,7 +20,10 @@ from app.core.langchain_retriever import (
 )
 from app.core.llm_client import ChatMessage, LLMClient, build_llm_client
 from app.core.prompt_manager import PromptManager
+from app.core.claim_verifier import ClaimVerifyResult, ClaimVerifier
+from app.core.entity_attr_gate import EvidenceView, check_cooccurrence
 from app.core.refusal import (
+    ENTITY_ATTR as REFUSAL_ENTITY_ATTR,
     GATE as REFUSAL_GATE,
     NONE as REFUSAL_NONE,
     classify_refusal,
@@ -183,6 +186,15 @@ class RAGEngine:
         if self._llm_client is None:
             self._llm_client = build_llm_client()
         return self._llm_client
+
+    # 第 2 层 claim 核验器：懒构造，开关关闭时不实例化、不产生网络对象
+    _claim_verifier: Optional[ClaimVerifier] = None
+
+    @property
+    def claim_verifier(self) -> ClaimVerifier:
+        if self._claim_verifier is None:
+            self._claim_verifier = ClaimVerifier()
+        return self._claim_verifier
 
     # ============================================================
     # 文档导入
@@ -538,6 +550,64 @@ class RAGEngine:
             refused_by=REFUSAL_GATE,
         )
 
+    def _entity_attr_refusal(
+        self,
+        question: str,
+        outcome: Optional[RetrievalOutcome],
+        gate_result: Any,
+    ) -> RAGAnswer:
+        """第 1 层拒答（实体-属性共现缺失）：证据进了门槛，但问题索要的属性
+        在 top-k 证据中没有近距离共现；不调用 LLM。"""
+        reason = getattr(gate_result, "reason", "") or (
+            "检索到的片段未覆盖问题索要的属性信息。"
+        )
+        verification = {
+            "passed": True,
+            "citation_indices": [],
+            "invalid_indices": [],
+            "stripped_citations": 0,
+            "support_score": 0.0,
+            "supported_claim_ratio": 0.0,
+            "unsupported_claims": [],
+            "unsupported_sentences": [],
+            "notes": ["entity_attr_gate_refusal"],
+            "entity_attr": gate_result.metric() if hasattr(gate_result, "metric") else {},
+            "refused_by": REFUSAL_ENTITY_ATTR,
+        }
+        return RAGAnswer(
+            question=question,
+            answer=reason,
+            citations=[],
+            no_context=False,
+            verification=verification,
+            retrieval=outcome.metric() if outcome else None,
+            refused_by=REFUSAL_ENTITY_ATTR,
+        )
+
+    def _entity_attr_check(
+        self, question: str, chunks: List[EvidenceChunk]
+    ) -> Optional[Any]:
+        """跑第 1 层共现核验；开关关闭 / 无证据时返回 None（不触发）"""
+        if not self.settings.entity_attr_gate_enabled or not chunks:
+            return None
+        views = [
+            EvidenceView(
+                text=c.text,
+                doc_id=c.doc_id,
+                section_title=c.section_title,
+                section_path=c.section_path,
+                score=c.score,
+            )
+            for c in chunks
+        ]
+        return check_cooccurrence(
+            question,
+            views,
+            window_chars=self.settings.entity_attr_window_chars,
+            require_value_token=self.settings.entity_attr_require_value_token,
+            chunk_ids=[c.chunk_id for c in chunks],
+        )
+
     @staticmethod
     def _to_citations(chunks: List[EvidenceChunk]) -> List[Citation]:
         return [
@@ -587,14 +657,29 @@ class RAGEngine:
         "为避免给出无依据的结论，我先不作答。你可以把问题指向具体章节或指标，我再查一遍。"
     )
 
-    def _support_refused(self, verification: VerificationResult) -> bool:
+    def _support_refused(
+        self,
+        verification: VerificationResult,
+        claim_result: Optional[ClaimVerifyResult] = None,
+    ) -> bool:
         """阶段2 判定：答案断言定位不到被引片段时改判支撑不足
 
-        开关关闭时一律不触发；触发条件（满足其一）：
-        - 逐句支撑率低于 ``supported_claim_min_ratio``；
-        - 配置允许时，答案含无法溯源的具体数值。
+        开关关闭时一律不触发。判定顺序：
+        - 第 2 层原子 claim 核验可用且解析成功：按 ``claim_min_supported_ratio``
+          与（可选）存在 unsupported claim 判定；
+        - 否则回退旧版逐句字面支撑：``supported_claim_ratio`` 低于阈值，
+          或配置允许时答案含无法溯源的具体数值。
         """
         if not self.settings.answer_support_gate_enabled:
+            return False
+        if claim_result is not None and claim_result.parsed:
+            if claim_result.supported_ratio < self.settings.claim_min_supported_ratio:
+                return True
+            if (
+                self.settings.claim_reject_on_unsupported
+                and claim_result.has_unsupported
+            ):
+                return True
             return False
         if verification.supported_claim_ratio < self.settings.supported_claim_min_ratio:
             return True
@@ -632,6 +717,18 @@ class RAGEngine:
             "crosscheck_finished_at": crosscheck_finished_at,
         }
 
+    def _run_claim_verify(
+        self, question: str, answer: str, chunks: List[EvidenceChunk]
+    ) -> Optional[ClaimVerifyResult]:
+        """第 2 层 claim 核验：支撑闸总开关与 claim 开关都打开时才跑；否则 None"""
+        if not (self.settings.answer_support_gate_enabled and self.settings.claim_verify_enabled):
+            return None
+        return self.claim_verifier.verify(
+            question=question,
+            answer=answer,
+            evidence_texts=[c.text for c in chunks],
+        )
+
     def _query_with_chain(
         self,
         question: str,
@@ -641,6 +738,11 @@ class RAGEngine:
         outcome = self._retrieve(question, collection)
         if not outcome.has_evidence:
             return self._refusal(question, outcome)
+
+        # 第 1 层：实体-属性共现核验（生成前，确定性），命中直接拒答
+        gate1 = self._entity_attr_check(question, outcome.chunks)
+        if gate1 is not None and gate1.refused:
+            return self._entity_attr_refusal(question, outcome, gate1)
 
         citations = self._to_citations(outcome.chunks)
         context = build_evidence_block(outcome.chunks)
@@ -657,16 +759,22 @@ class RAGEngine:
             )
 
         verification = self._verify(raw, outcome.chunks, citations)
-        support_refused = self._support_refused(verification)
+        claim_result = self._run_claim_verify(question, verification.answer, outcome.chunks)
+        support_refused = self._support_refused(verification, claim_result)
         metric = self._attach_refused_by(
             verification.metric(), False, verification.answer, support_refused
         )
+        if claim_result is not None:
+            metric["claim_verify"] = claim_result.metric()
         answer_text = verification.answer
         if support_refused and not looks_refusal(verification.answer):
             # 模型已文本拒答时保留其原话；否则换成支撑闸可读话术
             metric["notes"].append("support_gate_refusal")
             answer_text = self.SUPPORT_REFUSAL_TEXT
-        refused_by = classify_refusal(False, verification.answer, support_refused)
+        refused_by = classify_refusal(
+            False, verification.answer, support_refused,
+            entity_attr_refused=False,
+        )
         return RAGAnswer(
             question=question,
             answer=answer_text,
@@ -734,6 +842,17 @@ class RAGEngine:
             yield {"type": "done", "data": None}
             return
 
+        # 第 1 层：实体-属性共现核验（生成前，确定性）
+        gate1 = self._entity_attr_check(question, outcome.chunks)
+        if gate1 is not None and gate1.refused:
+            refusal = self._entity_attr_refusal(question, outcome, gate1)
+            yield {"type": "citations", "data": []}
+            yield {"type": "retrieval", "data": outcome.metric()}
+            yield {"type": "delta", "data": refusal.answer}
+            yield {"type": "verification", "data": refusal.verification or {}}
+            yield {"type": "done", "data": None}
+            return
+
         citations = self._to_citations(outcome.chunks)
         context = build_evidence_block(outcome.chunks)
         yield {"type": "citations", "data": [c.to_dict() for c in citations]}
@@ -755,12 +874,15 @@ class RAGEngine:
 
         t_cross = time.perf_counter()
         verification = self._verify("".join(buffer), outcome.chunks, citations)
+        claim_result = self._run_claim_verify(question, verification.answer, outcome.chunks)
         crosscheck_finished = time.perf_counter()
         crosscheck_ms = (crosscheck_finished - t_cross) * 1000
-        support_refused = self._support_refused(verification)
+        support_refused = self._support_refused(verification, claim_result)
         stream_metric = self._attach_refused_by(
             verification.metric(), False, verification.answer, support_refused
         )
+        if claim_result is not None:
+            stream_metric["claim_verify"] = claim_result.metric()
         if support_refused:
             stream_metric["notes"].append("support_gate_refusal")
         yield {
@@ -799,6 +921,17 @@ class RAGEngine:
             yield {"type": "done", "data": None}
             return
 
+        # 第 1 层：实体-属性共现核验（生成前，确定性）
+        gate1 = self._entity_attr_check(question, outcome.chunks)
+        if gate1 is not None and gate1.refused:
+            refusal = self._entity_attr_refusal(question, outcome, gate1)
+            yield {"type": "citations", "data": []}
+            yield {"type": "retrieval", "data": outcome.metric()}
+            yield {"type": "delta", "data": refusal.answer}
+            yield {"type": "verification", "data": refusal.verification or {}}
+            yield {"type": "done", "data": None}
+            return
+
         citations = self._to_citations(outcome.chunks)
         context = build_evidence_block(outcome.chunks)
         yield {"type": "citations", "data": [c.to_dict() for c in citations]}
@@ -820,12 +953,15 @@ class RAGEngine:
 
         t_cross = time.perf_counter()
         verification = self._verify("".join(buffer), outcome.chunks, citations)
+        claim_result = self._run_claim_verify(question, verification.answer, outcome.chunks)
         crosscheck_finished = time.perf_counter()
         crosscheck_ms = (crosscheck_finished - t_cross) * 1000
-        support_refused = self._support_refused(verification)
+        support_refused = self._support_refused(verification, claim_result)
         async_metric = self._attach_refused_by(
             verification.metric(), False, verification.answer, support_refused
         )
+        if claim_result is not None:
+            async_metric["claim_verify"] = claim_result.metric()
         if support_refused:
             async_metric["notes"].append("support_gate_refusal")
         yield {
