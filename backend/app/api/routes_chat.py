@@ -187,7 +187,9 @@ def _resolve_conversation_id(
     解析顺序：
     1. 传了 ``conversation_id`` → 校验存在性后直接使用；
     2. 未传 → 同一 ``session_key`` 在复用窗口内取最近会话（同一 collection）；
-    3. 仍未命中 → 新建会话并落 ``session_key``。
+    3. 仍未命中 → 同一客户端重复问同一句、或窗口内已有"同一句的单轮会话"，
+       直接复用那条会话（避免侧栏并排出两条同名会话）；
+    4. 仍未命中 → 新建会话并落 ``session_key``。
 
     任何异常返回 ``(None, False)``，不影响问答主流程。
     """
@@ -207,6 +209,13 @@ def _resolve_conversation_id(
         )
         if reused:
             return reused["id"], False
+        same_question = history_service.find_conversation_by_first_question(
+            payload.question or "",
+            collection=collection,
+            session_key=session_key,
+        )
+        if same_question:
+            return same_question["id"], False
         title = (payload.question or "").strip()[:20] or "新对话"
         return history_service.create_conversation(
             title=title, collection=collection, session_key=session_key

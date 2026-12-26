@@ -168,6 +168,76 @@ def find_recent_conversation(
     return _conv_row_to_dict(row) if row else None
 
 
+# 首问去重窗口（小时）：同一 collection 下"首轮提问完全相同"的单轮会话，
+# 在窗口内视为同一次提问的重复提交，直接复用而不是并排建两条（侧栏不出现并列重复项）。
+FIRST_QUESTION_DEDUPE_HOURS = 24
+# 参与去重的会话最多允许的消息条数（一轮问答 = user + assistant 两条）
+FIRST_QUESTION_DEDUPE_MAX_MESSAGES = 2
+
+
+def find_conversation_by_first_question(
+    question: str,
+    collection: Optional[str] = None,
+    session_key: str = "",
+    within_hours: int = FIRST_QUESTION_DEDUPE_HOURS,
+) -> Optional[dict]:
+    """找"首轮提问与本次完全相同"的既有会话，用于避免重复提问并排生成多条会话。
+
+    两条命中路径（任一满足即复用）：
+    1. 同一 ``session_key`` 且首问文本完全一致 —— 不看时间窗口（同一客户端重复问同一句，
+       本就该落在同一条会话里，而不是侧栏里并排出两条一样的标题）；
+    2. 首问文本一致、且该会话仍只有一轮问答（≤2 条消息）、在 ``within_hours`` 窗口内
+       —— 覆盖"换了个 session_key 又问了同一句"的重复提交（例如脚本/多标签页）。
+       已经聊过多的会话不参与这条，避免把用户的新对话并回旧会话。
+
+    Args:
+        question: 本轮问题原文
+        collection: 知识库名（不同库不混）
+        session_key: 客户端会话键；为空时只走路径 2
+        within_hours: 路径 2 的时间窗口（小时），<=0 表示关闭路径 2
+    """
+    text = (question or "").strip()
+    if not text:
+        return None
+    settings = get_settings()
+    collection = collection or settings.default_collection
+    key = (session_key or "").strip()
+
+    cutoff = ""
+    if within_hours and int(within_hours) > 0:
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(hours=int(within_hours))
+        ).replace(microsecond=0).isoformat()
+
+    with session() as conn:
+        # 路径 1：同 session_key + 首问一致
+        if key:
+            row = conn.execute(
+                "SELECT c.* FROM conversations c "
+                "JOIN messages m ON m.conversation_id = c.id "
+                "WHERE c.session_key = ? AND c.collection = ? "
+                "AND m.role = 'user' AND m.turn_index = 0 AND m.content = ? "
+                "ORDER BY c.updated_at DESC LIMIT 1",
+                (key, collection, text),
+            ).fetchone()
+            if row:
+                return _conv_row_to_dict(row)
+        # 路径 2：首问一致 + 单轮会话 + 时间窗口内
+        if cutoff:
+            row = conn.execute(
+                "SELECT c.* FROM conversations c "
+                "JOIN messages m ON m.conversation_id = c.id "
+                "WHERE c.collection = ? AND m.role = 'user' AND m.turn_index = 0 "
+                "AND m.content = ? AND c.updated_at >= ? "
+                "AND (SELECT COUNT(*) FROM messages x WHERE x.conversation_id = c.id) <= ? "
+                "ORDER BY c.updated_at DESC LIMIT 1",
+                (collection, text, cutoff, FIRST_QUESTION_DEDUPE_MAX_MESSAGES),
+            ).fetchone()
+            if row:
+                return _conv_row_to_dict(row)
+    return None
+
+
 def list_conversations(
     query: Optional[str] = None,
     page: int = 1,

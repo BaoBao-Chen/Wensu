@@ -216,3 +216,62 @@ def test_stream_without_output_discards_empty_conversation(app_client):
     # 空会话被回收：既读不到，也不占用列表
     assert app_client.get(f"/api/conversations/{conv_id}").status_code == 404
     assert app_client.get("/api/conversations").json()["total"] == before
+
+
+# --------------------------------------------------------------------------- #
+# 重复提问不产生并列重复会话（侧栏去重）
+# --------------------------------------------------------------------------- #
+
+
+def test_same_question_same_session_key_reuses_conversation(app_client):
+    """同一客户端反复问同一句：只落一条会话，第二轮追加在同一会话里。"""
+    q = "同一个问题重复提问不应该在侧栏出现两条"
+    first = app_client.post("/api/chat", json={"question": q, "session_key": "sk-dup"}).json()
+    second = app_client.post("/api/chat", json={"question": q, "session_key": "sk-dup"}).json()
+    third = app_client.post("/api/chat", json={"question": q, "session_key": "sk-dup"}).json()
+
+    assert first["conversation_id"] == second["conversation_id"] == third["conversation_id"]
+    messages = _messages_of(first["conversation_id"])
+    assert [m["role"] for m in messages] == ["user", "assistant"] * 3
+    assert len(messages) == 6
+
+    listing = app_client.get("/api/conversations").json()
+    titles = [item["title"] for item in listing["items"]]
+    assert titles.count(titles[titles.index(q[:20])]) == 1, "侧栏不应出现并列重复标题"
+
+
+def test_same_question_different_session_key_reuses_single_turn_conversation(app_client):
+    """换了 session_key 又问同一句：若那条会话还只有一轮，直接复用（脚本/多标签页场景）。"""
+    q = "换了客户端标识再问同一句"
+    first = app_client.post("/api/chat", json={"question": q, "session_key": "sk-a"}).json()
+    second = app_client.post("/api/chat", json={"question": q, "session_key": "sk-b"}).json()
+    assert first["conversation_id"] == second["conversation_id"]
+
+    listing = app_client.get("/api/conversations").json()
+    assert listing["total"] == 1
+
+
+def test_different_questions_create_separate_conversations(app_client):
+    """不同问题不该被误合并：两条会话各自独立。"""
+    a = app_client.post("/api/chat", json={"question": "问题甲：评价指标是什么", "session_key": "sk-x"}).json()
+    b = app_client.post("/api/chat", json={"question": "问题乙：实验用了什么数据集", "session_key": "sk-y"}).json()
+    assert a["conversation_id"] != b["conversation_id"]
+    assert app_client.get("/api/conversations").json()["total"] == 2
+
+
+def test_find_conversation_by_first_question_ignores_multi_turn(app_client):
+    """已经聊过两轮以上的会话不参与"换 session_key 复用"，避免把新对话并回旧会话。"""
+    from app.services import history_service
+
+    q = "这句会先聊两轮"
+    first = app_client.post("/api/chat", json={"question": q, "session_key": "sk-m"}).json()
+    app_client.post(
+        "/api/chat",
+        json={"question": "再追问一句", "conversation_id": first["conversation_id"]},
+    )
+    assert (
+        history_service.find_conversation_by_first_question(
+            q, collection=None, session_key="other-key"
+        )
+        is None
+    )
