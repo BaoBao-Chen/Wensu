@@ -89,15 +89,23 @@ function VerificationBadge({ v }: { v: Verification | null }) {
   const unsupported = v.unsupported_claims ?? []
   const refused = !!v.refused_by && v.refused_by !== 'none'
   const ok = v.passed && !refused
+  // 后端目前只回「未支撑论断清单」，不回论断总数：有比率用比率，否则不编造数字
+  const ratio = v.supported_claim_ratio ?? v.support_score ?? null
+  const hasRatio = typeof ratio === 'number' && Number.isFinite(ratio)
+  const okText = hasRatio
+    ? `${Math.round((ratio as number) * 100)}% 论断对应原文`
+    : unsupported.length > 0
+      ? `${unsupported.length} 处论断已核对`
+      : '已通过溯源校验'
   return ok ? (
     <span className="pill jade">
       <ShieldCheck size={11} />
-      {unsupported.length} 处论断均对应原文
+      {okText}
     </span>
   ) : (
     <span className="pill orange">
       <ShieldAlert size={11} />
-      {unsupported.length} 处未支撑论断
+      {unsupported.length > 0 ? `${unsupported.length} 处未支撑论断` : '溯源校验未通过'}
     </span>
   )
 }

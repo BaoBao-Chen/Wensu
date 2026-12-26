@@ -28,7 +28,9 @@ class _StubEngine:
     def __init__(self, retrieval: Optional[dict]):
         self._retrieval = retrieval
 
-    async def aquery_stream(self, question, collection, history=None) -> AsyncIterator[dict]:
+    async def aquery_stream(
+        self, question, collection, history=None, doc_ids=None, deep=False, force_cite=True
+    ) -> AsyncIterator[dict]:
         yield {"type": "citations", "data": [{"doc_id": "doc_01"}]}
         if self._retrieval is not None:
             yield {"type": "retrieval", "data": self._retrieval}
@@ -178,7 +180,7 @@ class TestStepsEventStream:
         assert names[1] == "citations"
         assert names[2] == "steps"
         assert names[3] == "retrieval"
-        assert names[-2:] == ["verification", "done"]
+        assert names[-3:] == ["verification", "message", "done"]
 
         import json
 
@@ -192,7 +194,9 @@ class TestStepsEventStream:
 class _TimedStubEngine:
     """吐出 ``step_timings`` 的替身引擎，模拟生成结束后的回填实测耗时。"""
 
-    async def aquery_stream(self, question, collection, history=None) -> AsyncIterator[dict]:
+    async def aquery_stream(
+        self, question, collection, history=None, doc_ids=None, deep=False, force_cite=True
+    ) -> AsyncIterator[dict]:
         yield {
             "type": "citations",
             "data": [
@@ -268,7 +272,7 @@ class TestTwoStageBackfill:
         assert names[1] == "citations"
         assert names[2] == "steps"
         assert names[3] == "retrieval"
-        assert names[-3:] == ["verification", "steps", "done"]
+        assert names[-4:] == ["verification", "steps", "message", "done"]
 
         frames = _steps_frames(events)
         assert len(frames) == 2, "生成结束后必须补发第二段回填帧"

@@ -20,6 +20,16 @@ _PAGE_ITEMS = [
     {"type": "page", "id": "/history", "title": "问答历史", "subtitle": "回看与批量管理", "section_id": None},
 ]
 
+# 状态中文映射：命令面板不暴露内部英文枚举（indexed / parsing / failed …）
+_STATUS_LABEL = {
+    "indexed": "已解析",
+    "parsing": "解析中",
+    "pending": "排队中",
+    "failed": "解析失败",
+    "ocr_needed": "待 OCR",
+    "cancelled": "已取消",
+}
+
 
 @router.get("/quick")
 def quick_search(
@@ -48,7 +58,7 @@ def quick_search(
                         "type": "document",
                         "id": row["doc_id"],
                         "title": row["doc_name"] or row["filename"],
-                        "subtitle": f"文档 · {row['status']}",
+                        "subtitle": f"文档 · {_STATUS_LABEL.get(row['status'], row['status'] or '未知')}",
                         "section_id": None,
                     }
                 )

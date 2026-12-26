@@ -417,7 +417,15 @@ class _FakeEngine:
     def __init__(self) -> None:
         self.queries: List[str] = []
 
-    def query(self, question: str, collection: Optional[str] = None, history: Any = None):
+    def query(
+        self,
+        question: str,
+        collection: Optional[str] = None,
+        history: Any = None,
+        doc_ids=None,
+        deep: bool = False,
+        force_cite: bool = True,
+    ):
         from app.core.rag_engine import RAGAnswer
 
         self.queries.append(question)
@@ -431,7 +439,13 @@ class _FakeEngine:
         )
 
     async def aquery_stream(
-        self, question: str, collection: Optional[str] = None, history: Any = None
+        self,
+        question: str,
+        collection: Optional[str] = None,
+        history: Any = None,
+        doc_ids=None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> AsyncIterator[dict]:
         self.queries.append(question)
         yield {"type": "citations", "data": [_citation().to_dict()]}

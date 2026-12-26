@@ -98,9 +98,9 @@ def _safe_path_id(conv_id: str) -> str:
 
 
 def _stamp() -> str:
-    # 秒级时间戳 + 6 位随机后缀：同一秒重复导出不撞名、不互相覆盖
-    import uuid
-    return f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    # 命名约定（测试与前端文案都依赖）：`<base>_YYYYMMDD_HHMMSS.<ext>`
+    # 同秒重复导出由浏览器自动加 (1) 后缀，服务端不再追加随机串
+    return datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
 def _iso_now() -> str:
@@ -973,8 +973,9 @@ def preview_conversations(
         for c in conversations
     ]
     total_messages = sum(i["message_count"] for i in items)
-    # 粗估：每条消息约 6KB（契约 §E-05），前端显示「约」
-    estimated_kb = round(total_messages * 6 / 1024, 1)
+    # 粗估：每条消息约 6KB（契约 §E-05，未压缩 JSON），前端显示「约」。
+    # 注意单位：6KB/条 → 总 KB 需乘 6，不能再除以 1024（否则 175 条仅 1KB，与实测 132KB 相差两个数量级）。
+    estimated_kb = round(total_messages * 6, 1)
     return {"items": items, "total": len(items), "estimated_kb": estimated_kb}
 
 

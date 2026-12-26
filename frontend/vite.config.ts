@@ -31,5 +31,9 @@ export default defineConfig(({ mode }) => {
       sourcemap: false,
       chunkSizeWarningLimit: 1200,
     },
+    // 后端以错误 cwd 启动时可能在工作区留下空的 data/ 目录；不要让它参与扫描/测试收集
+    test: {
+      exclude: ['node_modules/**', 'dist/**', 'data/**'],
+    },
   }
 })

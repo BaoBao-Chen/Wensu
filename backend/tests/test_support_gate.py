@@ -20,7 +20,14 @@ class _FakeRetriever:
     def __init__(self, outcome):
         self._outcome = outcome
 
-    def retrieve_with_meta(self, question: str, collection: str):  # noqa: D401
+    def retrieve_with_meta(
+        self,
+        question: str,
+        collection: str,
+        doc_ids=None,
+        top_k=None,
+        rerank_top_k=None,
+    ):  # noqa: D401
         return self._outcome
 
 

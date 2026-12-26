@@ -164,7 +164,7 @@ function StatsTab({ retrieval }: { retrieval: RetrievalInfo | null }) {
           value={retrieval.gate_threshold != null ? retrieval.gate_threshold.toFixed(2) : '—'}
         />
         <FunnelRow
-          label="最高相关度"
+          label="最高相关度（重排分）"
           value={retrieval.evidence_max_score != null ? retrieval.evidence_max_score.toFixed(2) : '—'}
         />
         <FunnelRow
@@ -183,7 +183,7 @@ function StatsTab({ retrieval }: { retrieval: RetrievalInfo | null }) {
       </div>
 
       <div className="stat-block">
-        <div className="stat-sub">得分分布（候选片段）</div>
+        <div className="stat-sub">得分分布（候选片段 · 向量余弦分）</div>
         {buckets.length === 0 ? (
           <EmptyState compact title="无分桶数据" />
         ) : (

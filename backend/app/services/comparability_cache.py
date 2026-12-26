@@ -596,11 +596,15 @@ class ComparabilityCache:
                 "centroids_removed": len(centroid_files), "orphans_cleaned": removed_orphans}
 
     def list_profiles(self) -> List[Dict[str, Any]]:
+        # 自愈：__init__ 时的库路径可能与调用期解析到的库不同（测试会替换全局库路径），
+        # 这里再幂等建一次表，避免 warm_up 阶段 no such table: doc_profile。
+        init_schema(self._db_path)
         with self._session() as conn:
             rows = conn.execute("SELECT * FROM doc_profile ORDER BY doc_id").fetchall()
         return [self._row_to_profile(r) for r in rows]
 
     def list_pairs(self) -> List[Dict[str, Any]]:
+        init_schema(self._db_path)
         with self._session() as conn:
             rows = conn.execute("SELECT * FROM pair_matrix ORDER BY doc_a, doc_b").fetchall()
         return [self._row_to_pair(r).__dict__ for r in rows]

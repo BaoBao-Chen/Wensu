@@ -37,7 +37,15 @@ class _FakeEngine:
     def __init__(self) -> None:
         self.queries: List[str] = []
 
-    def query(self, question: str, collection: str | None = None, history: Any = None):
+    def query(
+        self,
+        question: str,
+        collection: str | None = None,
+        history: Any = None,
+        doc_ids=None,
+        deep: bool = False,
+        force_cite: bool = True,
+    ):
         self.queries.append(question)
         return RAGAnswer(
             question=question,
@@ -49,7 +57,13 @@ class _FakeEngine:
         )
 
     async def aquery_stream(
-        self, question: str, collection: str | None = None, history: Any = None
+        self,
+        question: str,
+        collection: str | None = None,
+        history: Any = None,
+        doc_ids=None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> AsyncIterator[dict]:
         self.queries.append(question)
         yield {"type": "citations", "data": [_citation().to_dict()]}
@@ -153,7 +167,7 @@ def test_stream_emits_conversation_event_first_and_records(app_client):
     assert events[1] == "citations"
     assert events[2] == "steps"
     assert events[3] == "retrieval"
-    assert events[-2:] == ["verification", "done"]
+    assert events[-3:] == ["verification", "message", "done"]
 
     conv_id = json.loads(
         [
@@ -191,7 +205,13 @@ class _SilentEngine(_FakeEngine):
     """流式但没有任何产出（模拟异常中断 / 客户端提前断开）"""
 
     async def aquery_stream(
-        self, question: str, collection: str | None = None, history: Any = None
+        self,
+        question: str,
+        collection: str | None = None,
+        history: Any = None,
+        doc_ids=None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> AsyncIterator[dict]:
         self.queries.append(question)
         yield {"type": "citations", "data": []}

@@ -143,7 +143,9 @@ class _FakeSectionIndex:
         self.candidate = candidate
         self.called = False
 
-    def section_candidates(self, embedding, collection, top_n, exclude_chunk_ids=None):
+    def section_candidates(
+        self, embedding, collection, top_n, exclude_chunk_ids=None, doc_ids=None
+    ):
         self.called = True
         return [self.candidate]
 

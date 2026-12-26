@@ -364,6 +364,40 @@ export function ComparePage() {
     }
   }
 
+  /** P-06「插入到第二章」：把本轮对比整理成可直接粘进论文第二章的 Markdown 草稿（含对齐度与出处） */
+  const onInsertChapter = async () => {
+    if (!detail) return
+    const names = detail.docs.map((d) => d.doc_name)
+    const pct = (v?: number | null) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '—')
+    const lines = [
+      '## 2.x 文献对比分析',
+      '',
+      `> 对比对象：${names.join('、')}`,
+      `> 生成时间：${new Date().toLocaleString('zh-CN')}`,
+      '',
+      '### 对比结论',
+      '',
+      detail.conclusion || '（本轮未生成结论）',
+      '',
+      '### 维度对齐度',
+      '',
+      `- 总体对齐度：${pct(detail.alignment?.overall ?? null)}`,
+      `- 方法重合：${pct(detail.alignment?.components?.method ?? null)}　术语一致：${pct(detail.alignment?.components?.terminology ?? null)}　指标可比：${pct(detail.alignment?.components?.metric ?? null)}　结论互证：${pct(detail.alignment?.components?.conclusion ?? null)}`,
+      '',
+      '### 主要差异',
+      '',
+      ...(detail.difference_cards?.length
+        ? detail.difference_cards.map((c) => `- **${c.category}｜${c.title}**：${c.detail}`)
+        : (detail.differences ?? []).map((d) => `- ${d}`)),
+    ]
+    const ok = await copyText(lines.join('\n'))
+    if (ok) {
+      toast('已复制第二章草稿（含对齐度与差异）')
+    } else {
+      toast('复制失败，可先复制结论', 'warn')
+    }
+  }
+
   const pairVerdict =
     selected.length === 2 ? getPair(index, selected[0], selected[1]) : undefined
 
@@ -705,6 +739,15 @@ export function ComparePage() {
                 >
                   <Copy size={13} />
                   {copied ? '已复制结论' : '复制结论'}
+                </button>
+                <button
+                  className="btn sm"
+                  disabled={!detail!.conclusion}
+                  onClick={() => void onInsertChapter()}
+                  title="整理为可直接粘进论文第二章的 Markdown 草稿"
+                >
+                  <FileText size={13} />
+                  插入到第二章
                 </button>
               </div>
             </div>
