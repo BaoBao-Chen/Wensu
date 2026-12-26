@@ -13,6 +13,15 @@ from app.db import session
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 
+# LIKE 通配符转义映射：反斜杠先转义，再处理 % / _（顺序不可调换）
+_LIKE_ESCAPE_MAP = {"\\": "\\\\", "%": "\\%", "_": "\\_"}
+
+
+def _escape_like(keyword: str) -> str:
+    """把关键词中的 LIKE 通配符（\\ % _）按字面转义，避免 ``%`` / ``_`` 放大匹配。"""
+    return "".join(_LIKE_ESCAPE_MAP.get(ch, ch) for ch in str(keyword))
+
+
 _PAGE_ITEMS = [
     {"type": "page", "id": "/", "title": "首页 · 提问", "subtitle": "输入问题开始检索", "section_id": None},
     {"type": "page", "id": "/library", "title": "文档库", "subtitle": "上传 / 章节 / 摘要", "section_id": None},
@@ -44,11 +53,11 @@ def quick_search(
             items.append(dict(page))
 
     if keyword:
-        like = f"%{keyword}%"
+        like = f"%{_escape_like(keyword)}%"
         with session() as conn:
             docs = conn.execute(
                 "SELECT doc_id, doc_name, filename, status FROM documents "
-                "WHERE doc_name LIKE ? OR filename LIKE ? "
+                "WHERE doc_name LIKE ? ESCAPE '\\' OR filename LIKE ? ESCAPE '\\' "
                 "ORDER BY uploaded_at DESC LIMIT ?",
                 (like, like, limit),
             ).fetchall()
@@ -65,7 +74,7 @@ def quick_search(
 
             convs = conn.execute(
                 "SELECT id, title, updated_at FROM conversations "
-                "WHERE title LIKE ? ORDER BY updated_at DESC LIMIT ?",
+                "WHERE title LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT ?",
                 (like, limit),
             ).fetchall()
             for row in convs:

@@ -23,6 +23,7 @@ from app.services.compare_service import (
     CompareValidationError,
     ComparisonNotFoundError,
     DocumentNotFoundError,
+    InfeasibleComparisonError,
     get_compare_service,
 )
 from app.services.feasibility_service import (
@@ -102,6 +103,8 @@ def compare_detail(
         raise HTTPException(status_code=404, detail=exc.message)
     except ComparisonNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
+    except InfeasibleComparisonError as exc:
+        raise HTTPException(status_code=409, detail=exc.message)
     except CompareLLMOutputError as exc:
         raise HTTPException(
             status_code=502,

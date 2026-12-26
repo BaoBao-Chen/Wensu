@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -27,6 +27,7 @@ from app import db
 from app.config import get_settings
 from app.core import compare_alignment, compare_pipeline
 from app.core.prompt_manager import PromptManager
+from app.models.compare import MAX_QUESTION_LENGTH
 from app.utils.doc_label import doc_name_from_metadata
 from app.utils.logger import logger
 
@@ -89,6 +90,29 @@ class CompareLLMOutputError(CompareError):
     def __init__(self, message: str, raw_snippet: str = ""):
         super().__init__(message)
         self.raw_snippet = (raw_snippet or "")[:200]
+
+
+class InfeasibleComparisonError(CompareError):
+    """文档组合不具备可比性（409）；detail 生成/落库前的可行性闸门拦截"""
+
+    status_code = 409
+
+
+def _validate_question(question: Optional[str]) -> None:
+    """服务层题面防御：空题面 / 超长题面拒绝。
+
+    与 models.compare 的 pydantic 校验同一口径；非空题面保持字面字符串，
+    不做 HTML 转义或额外清洗。
+    """
+    if question is None:
+        return
+    text = str(question)
+    if text.strip() == "":
+        raise CompareValidationError("对比题面不能为空（空串、纯空格、全角空格均不允许）")
+    if len(text) > MAX_QUESTION_LENGTH:
+        raise CompareValidationError(
+            f"对比题面不能超过 {MAX_QUESTION_LENGTH} 字符（当前 {len(text)}）"
+        )
 
 
 # ============================================================
@@ -294,6 +318,7 @@ class CompareService:
         llm: Any = _UNSET,
         prompt_manager: Optional[PromptManager] = None,
         db_path: Optional[str] = None,
+        feasibility_checker: Optional[Callable[[List[str]], None]] = None,
     ):
         self._embedder = embedder
         self._vector_store = vector_store
@@ -301,6 +326,7 @@ class CompareService:
         self._llm = llm
         self._prompt_manager = prompt_manager
         self._db_path = db_path
+        self._feasibility_checker = feasibility_checker
         # 最近一次详情三阶段策略的内部调试信息（不进 HTTP 响应契约）
         self._last_detail_debug: Optional[Dict[str, Any]] = None
 
@@ -353,6 +379,7 @@ class CompareService:
     ) -> Dict[str, Any]:
         settings = get_settings()
         collection = collection or settings.default_collection
+        _validate_question(question)
 
         # 1) 入参校验：去重、去空；数量 2 ~ compare_max_docs
         docs = [d.strip() for d in dict.fromkeys(doc_ids) if d and str(d).strip()]
@@ -436,6 +463,7 @@ class CompareService:
         """
         settings = get_settings()
         collection = collection or settings.default_collection
+        _validate_question(question)
 
         docs = [d.strip() for d in dict.fromkeys(doc_ids) if d and str(d).strip()]
         if len(docs) < 2:
@@ -459,6 +487,11 @@ class CompareService:
                 logger.info(f"对比复用历史结果: {reused.get('id')}")
                 reused["reused"] = True
                 return reused
+
+        # 可行性闸门：与预检 /api/compare/feasibility 同一套 judge 口径。
+        # 历史结果命中可直接回读；新生成的不可比组合在此拒绝，不写 comparisons 表。
+        if self._feasibility_checker is not None:
+            self._feasibility_checker(docs)
 
         with ThreadPoolExecutor(max_workers=min(max(len(docs), 1), 8)) as pool:
             retrieved = list(
@@ -1447,6 +1480,39 @@ def _row_to_summary(row: Any) -> Dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
+def build_default_feasibility_checker() -> Callable[[List[str]], None]:
+    """默认可行性闸门适配器：复用预检 FeasibilityService.judge 的同一套口径。
+
+    与前端预检一致：以首篇为基准，逐篇判断与其余文档是否可比；任一对不可比
+    即抛 :class:`InfeasibleComparisonError`（携带中文不可比原因）。
+    """
+
+    def _checker(doc_ids: List[str]) -> None:
+        from app.services.feasibility_service import (
+            FeasibilityNotFoundError,
+            FeasibilityValidationError,
+            get_feasibility_service,
+        )
+
+        service = get_feasibility_service()
+        base = doc_ids[0]
+        for other in doc_ids[1:]:
+            try:
+                verdict = service.judge(base, other)
+            except FeasibilityNotFoundError as exc:
+                raise DocumentNotFoundError(exc.message) from exc
+            except FeasibilityValidationError as exc:
+                raise CompareValidationError(exc.message) from exc
+            if not verdict.get("feasible"):
+                reason = str(
+                    verdict.get("reason") or "所选文档不具备可比性，请更换对比组合"
+                )
+                raise InfeasibleComparisonError(reason)
+
+    return _checker
+
+
+@lru_cache(maxsize=1)
 def get_compare_service() -> CompareService:
     """全局唯一对比服务实例（FastAPI 依赖注入用）"""
-    return CompareService()
+    return CompareService(feasibility_checker=build_default_feasibility_checker())

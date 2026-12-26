@@ -3,7 +3,29 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+# 对比题面最大字符数（超出由接口层 422 拦截，避免超长题面原样入库）
+MAX_QUESTION_LENGTH = 2000
+
+
+def _validate_question(value: Optional[str]) -> Optional[str]:
+    """题面判空 + 长度上限。
+
+    - 空串 / 纯空格 / 全角空格（``\\u3000``）视为空题面，拒绝；
+    - 长度超过 :data:`MAX_QUESTION_LENGTH` 拒绝；
+    - 非空题面保持字面字符串，不做 HTML 转义或额外清洗。
+    """
+    if value is None:
+        return None
+    text = str(value)
+    if text.strip() == "":
+        raise ValueError("对比题面不能为空（空串、纯空格、全角空格均不允许）")
+    if len(text) > MAX_QUESTION_LENGTH:
+        raise ValueError(
+            f"对比题面不能超过 {MAX_QUESTION_LENGTH} 字符（当前 {len(text)}）"
+        )
+    return text
 
 
 class CompareRequest(BaseModel):
@@ -17,6 +39,11 @@ class CompareRequest(BaseModel):
     )
     collection: Optional[str] = Field(None, description="知识库名，留空使用默认")
     question: Optional[str] = Field(None, description="补充对比问题（可选）")
+
+    @field_validator("question")
+    @classmethod
+    def _check_question(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_question(value)
 
 
 class CompareDetailRequest(BaseModel):
@@ -37,6 +64,11 @@ class CompareDetailRequest(BaseModel):
             "重复对比得到完全一致的对齐度与差异数；true 时强制重跑（会重新调模型）"
         ),
     )
+
+    @field_validator("question")
+    @classmethod
+    def _check_question(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_question(value)
 
 
 class FeasibilityRequest(BaseModel):
