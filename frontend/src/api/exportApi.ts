@@ -21,8 +21,12 @@ export interface ConversationPreviewItem {
 export interface ConversationPreview {
   items: ConversationPreviewItem[]
   total: number
-  /** 粗估体积（KB，按消息数 × 6KB 估算，前端显示「约」） */
+  /** 压缩后估算体积（KB，后端基于真实序列化 UTF-8 字节 × 经验压缩率估算） */
   estimated_kb: number
+  /** 未压缩 UTF-8 字节估算体积（KB），与实际解压字节口径一致 */
+  estimated_uncompressed_kb?: number
+  /** 估算口径说明 */
+  estimate_basis?: string
 }
 
 /**

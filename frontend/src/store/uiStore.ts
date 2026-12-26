@@ -83,6 +83,36 @@ interface ChatUiState {
   resetConversation: () => void
 }
 
+export const MAX_COMPARE_DOCS = 4
+
+const EXPORT_PREFILL_STORAGE_KEY = 'wensu_export_prefill'
+type ExportPrefillValue = { scope: 'current' | 'selected' | 'all'; ids: string[] } | null
+
+function readStoredExportPrefill(): ExportPrefillValue {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null
+    const raw = window.sessionStorage.getItem(EXPORT_PREFILL_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as ExportPrefillValue
+    if (parsed && (parsed.scope === 'current' || parsed.scope === 'selected' || parsed.scope === 'all') && Array.isArray(parsed.ids)) {
+      return { scope: parsed.scope, ids: parsed.ids.filter((x): x is string => typeof x === 'string') }
+    }
+  } catch {
+    // 忽略损坏缓存
+  }
+  return null
+}
+
+function writeStoredExportPrefill(value: ExportPrefillValue): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return
+    if (value) window.sessionStorage.setItem(EXPORT_PREFILL_STORAGE_KEY, JSON.stringify(value))
+    else window.sessionStorage.removeItem(EXPORT_PREFILL_STORAGE_KEY)
+  } catch {
+    // 隐私模式禁用存储时静默降级为内存态
+  }
+}
+
 const EMPTY_TURN_MIRROR = {
   answer: '',
   steps: [] as RetrievalStep[],
@@ -114,7 +144,7 @@ export const useUiStore = create<ChatUiState>((set) => ({
   activeCite: null,
   selectedDocId: null,
   exportOpen: false,
-  exportPrefill: null,
+  exportPrefill: readStoredExportPrefill(),
   compareDocIds: [],
 
   setQuestion: (question) => set({ question }),
@@ -237,10 +267,18 @@ export const useUiStore = create<ChatUiState>((set) => ({
   setActiveCite: (activeCite) => set({ activeCite }),
   selectDoc: (selectedDocId) => set({ selectedDocId }),
   setExportOpen: (exportOpen) => set({ exportOpen }),
-  setExportPrefill: (exportPrefill) => set({ exportPrefill }),
-  setCompareDocIds: (compareDocIds) => set({ compareDocIds }),
+  setExportPrefill: (exportPrefill) => {
+    writeStoredExportPrefill(exportPrefill)
+    set({ exportPrefill })
+  },
+  setCompareDocIds: (ids) =>
+    set({ compareDocIds: Array.from(new Set(ids)).slice(0, MAX_COMPARE_DOCS) }),
   addToCompare: (id) =>
-    set((s) => (s.compareDocIds.includes(id) ? s : { compareDocIds: [...s.compareDocIds, id] })),
+    set((s) =>
+      s.compareDocIds.includes(id) || s.compareDocIds.length >= MAX_COMPARE_DOCS
+        ? s
+        : { compareDocIds: [...s.compareDocIds, id] },
+    ),
   removeFromCompare: (id) =>
     set((s) => ({ compareDocIds: s.compareDocIds.filter((x) => x !== id) })),
   clearCompare: () => set({ compareDocIds: [] }),

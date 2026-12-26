@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Checkbox from '@radix-ui/react-checkbox'
 import { Check, Download, FileJson, FileText, ShieldCheck, X } from 'lucide-react'
+import { useLocation } from 'react-router-dom'
 import { useUiStore } from '@/store/uiStore'
-import { API_BASE } from '@/api/http'
+import { requestBlob, saveBlobToFile } from '@/api/http'
 import { toast } from '@/store/toastStore'
 import {
   fetchConversationPreview,
   type ConversationPreview,
 } from '@/api/exportApi'
+import { useConversations } from '@/api/queries'
 import '@/styles/export.css'
 
 type Format = 'json' | 'markdown' | 'pdf'
@@ -20,9 +22,9 @@ const FORMATS: Array<{
   desc: string
   icon: React.ReactNode
 }> = [
-  { id: 'json', title: 'JSON 数据包', desc: '兼容 DeepSeek v3 结构，含完整思考链', icon: <FileJson size={16} /> },
+  { id: 'json', title: 'JSON 数据包', desc: '结构化清单与会话消息，含完整思考链', icon: <FileJson size={16} /> },
   { id: 'markdown', title: 'Markdown', desc: '带引用锚点的 .md，适合放进论文附录', icon: <FileText size={16} /> },
-  { id: 'pdf', title: 'PDF 报告', desc: '含原文截图与页码，可直接打印', icon: <Download size={16} /> },
+  { id: 'pdf', title: 'PDF 报告', desc: '含原文引用片段与页码，可直接打印', icon: <Download size={16} /> },
 ]
 
 const INCLUDE_ITEMS: Array<{
@@ -32,8 +34,8 @@ const INCLUDE_ITEMS: Array<{
 }> = [
   { key: 'retrieval', label: '思考与检索过程' },
   { key: 'citations', label: '引用原文片段与页码', hint: '推荐' },
-  { key: 'verification', label: '关联文档清单' },
-  { key: 'metadata', label: 'token 用量与耗时统计' },
+  { key: 'verification', label: '答案校验与无依据声明' },
+  { key: 'metadata', label: '模型与耗时统计' },
 ]
 
 /** 文件名扩展名随格式变化（预览树叶子） */
@@ -53,11 +55,21 @@ function shortId(id: string): string {
 }
 
 function formatSize(kb: number): string {
+  if (kb <= 0) return '0 KB'
+  if (kb < 1) return `${Math.max(1, Math.round(kb * 1024))} B`
   if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`
-  return `${Math.round(kb)} KB`
+  return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`
+}
+
+function firstAvailableScope(enabled: Record<Scope, boolean>): Scope | null {
+  if (enabled.current) return 'current'
+  if (enabled.selected) return 'selected'
+  if (enabled.all) return 'all'
+  return null
 }
 
 export function ExportDialog() {
+  const location = useLocation()
   const open = useUiStore((s) => s.exportOpen)
   const setOpen = useUiStore((s) => s.setExportOpen)
   const conversationId = useUiStore((s) => s.conversationId)
@@ -65,7 +77,7 @@ export function ExportDialog() {
   const setExportPrefill = useUiStore((s) => s.setExportPrefill)
 
   const [format, setFormat] = useState<Format>('json')
-  const [scope, setScope] = useState<Scope>('current')
+  const [scope, setScope] = useState<Scope | null>(null)
   const [include, setInclude] = useState({
     retrieval: true,
     citations: true,
@@ -74,48 +86,115 @@ export function ExportDialog() {
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [preview, setPreview] = useState<ConversationPreview | null>(null)
-  // Q-09：弹窗一打开就并行拉一次「全部会话」的真实规模，避免初始把 0 条 / 0 KB 当数据
+  const [previewRes, setPreviewRes] = useState<{ scope: Scope; data: ConversationPreview } | null>(null)
+  // 仅使用属于当前 scope 的已返回预览；加载期间为 null（与 currentPreview 一样不把加载中误判为 0 条）
+  const preview = previewRes && previewRes.scope === scope ? previewRes.data : null
   const [allPreview, setAllPreview] = useState<ConversationPreview | null>(null)
+  const [currentPreviewState, setCurrentPreviewState] = useState<{ id: string; data: ConversationPreview } | null>(null)
+  const prevFocusRef = useRef<HTMLElement | null>(null)
 
   const selectedIds = useMemo(() => exportPrefill?.ids ?? [], [exportPrefill])
-  const currentEnabled = Boolean(conversationId)
-  const selectedEnabled = selectedIds.length > 0
-  // Q-09：「全部会话」卡片始终显示真实规模（单独拉 all 预览，不随当前范围变成 0）
-  const allTotal = allPreview?.total ?? preview?.total ?? 0
+  // 「当前会话」仅在问答详情路由且会话在预览中真实非空可用时可选，避免跨页/已删会话残留绑定
+  const onChatDetailRoute =
+    location.pathname.startsWith('/chat/') && location.pathname !== '/chat/new'
+  const currentPreview =
+    currentPreviewState && currentPreviewState.id === conversationId ? currentPreviewState.data : null
+  const currentEnabled =
+    Boolean(conversationId && onChatDetailRoute) &&
+    (currentPreview ? currentPreview.total > 0 : true)
+  const convListQuery = useConversations({ page: 1, pageSize: 100 })
+  const currentTitle = useMemo(() => {
+    if (!conversationId) return null
+    const hit = convListQuery.data?.items.find((c) => c.conversation_id === conversationId)
+    return hit?.title ?? null
+  }, [convListQuery.data, conversationId])
+  const selectedEnabled =
+    selectedIds.length > 0 &&
+    !(scope === 'selected' && preview !== null && preview.total === 0)
+  const allTotal = allPreview?.total ?? 0
+  const allEnabled = allPreview !== null && allTotal > 0
 
-  // 打开弹窗时：按预填落范围（历史页勾选 → selected），复位错误 / 忙碌态
+  const enabledMap: Record<Scope, boolean> = {
+    current: currentEnabled,
+    selected: selectedEnabled,
+    all: allEnabled,
+  }
+
+  // 打开弹窗时：复位状态，按预填或第一个可用项落初始范围；无可用项则不选中
   useEffect(() => {
     if (!open) return
+    prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setError(null)
     setBusy(false)
-    if (exportPrefill?.scope === 'selected' && selectedIds.length > 0) {
-      setScope('selected')
-    } else {
-      setScope(exportPrefill?.scope === 'all' ? 'all' : 'current')
+    const enabledNow: Record<Scope, boolean> = {
+      current: currentEnabled,
+      selected: selectedEnabled,
+      all: allEnabled,
     }
-  }, [open, exportPrefill, selectedIds.length])
+    let next: Scope | null = firstAvailableScope(enabledNow)
+    if (exportPrefill?.scope && enabledNow[exportPrefill.scope]) {
+      next = exportPrefill.scope
+    }
+    setScope(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
 
-  // 真实预览：随弹窗开合、范围、当前会话、勾选清单重新拉取
+  // 预览异步返回后：若当前 scope 已失效（如全部为 0 / 会话被删除），回落到第一个可用项或 null
   useEffect(() => {
     if (!open) return
+    if (!scope || !enabledMap[scope]) {
+      let next = firstAvailableScope(enabledMap)
+      if (exportPrefill?.scope && enabledMap[exportPrefill.scope]) next = exportPrefill.scope
+      setScope(next)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, currentEnabled, selectedEnabled, allEnabled])
+
+  // 当前会话有效性预览（检测会话是否已被删除/清空）
+  useEffect(() => {
+    if (!open || !conversationId || !onChatDetailRoute) {
+      setCurrentPreviewState(null)
+      return
+    }
     let cancelled = false
-    fetchConversationPreview(scope, conversationId, selectedIds)
+    const targetId = conversationId
+    fetchConversationPreview('current', targetId, [])
       .then((res) => {
-        if (!cancelled) setPreview(res)
+        if (!cancelled) setCurrentPreviewState({ id: targetId, data: res })
       })
       .catch(() => {
-        if (!cancelled) setPreview({ items: [], total: 0, estimated_kb: 0 })
+        if (!cancelled) setCurrentPreviewState({ id: targetId, data: { items: [], total: 0, estimated_kb: 0 } })
       })
     return () => {
       cancelled = true
     }
-  }, [open, scope, conversationId, selectedIds])
+  }, [open, conversationId, onChatDetailRoute])
 
-  // Q-09：无论当前选中哪个范围，都把「全部会话」的真实条数/体积拉一次，
-  // 用于范围卡片文案与体积预估（此前该卡恒显 0 条 / 0 KB）
+  // 当前所选范围的真实预览（响应按发起时的 scope 归档，避免慢响应覆盖当前范围预览）
   useEffect(() => {
-    if (!open) return
+    if (!open || !scope) return
+    const targetScope = scope
+    if (!enabledMap[targetScope]) return
+    let cancelled = false
+    fetchConversationPreview(targetScope, conversationId, selectedIds)
+      .then((res) => {
+        if (!cancelled) setPreviewRes({ scope: targetScope, data: res })
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewRes({ scope: targetScope, data: { items: [], total: 0, estimated_kb: 0 } })
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, scope, conversationId, selectedIds, currentEnabled, selectedEnabled, allEnabled])
+
+  // 「全部会话」真实规模（不随当前所选范围变化）
+  useEffect(() => {
+    if (!open) {
+      setAllPreview(null)
+      return
+    }
     let cancelled = false
     fetchConversationPreview('all', conversationId, [])
       .then((res) => {
@@ -127,19 +206,16 @@ export function ExportDialog() {
     return () => {
       cancelled = true
     }
-  }, [open, conversationId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
 
   const closeDialog = () => {
     setExportPrefill(null)
     setOpen(false)
   }
 
-  const toggleInclude = (key: keyof typeof include) =>
-    setInclude((prev) => ({ ...prev, [key]: !prev[key] }))
-
   const pickScope = (next: Scope) => {
-    if (next === 'current' && !currentEnabled) return
-    if (next === 'selected' && !selectedEnabled) return
+    if (!enabledMap[next]) return
     setScope(next)
   }
 
@@ -147,7 +223,13 @@ export function ExportDialog() {
     {
       id: 'current',
       label: '当前会话',
-      hint: currentEnabled ? '本轮问答' : '先在问答页发起一次对话',
+      hint: currentEnabled
+        ? currentTitle
+          ? `会话：${currentTitle.slice(0, 16)}`
+          : '当前问答会话'
+        : !onChatDetailRoute
+          ? '需在问答详情页使用'
+          : '当前会话已删除或为空',
       disabled: !currentEnabled,
     },
     {
@@ -159,8 +241,8 @@ export function ExportDialog() {
     {
       id: 'all',
       label: '全部会话',
-      hint: `${allTotal} 条会话`,
-      disabled: false,
+      hint: allPreview ? `${allTotal} 条会话` : '正在统计…',
+      disabled: !allEnabled,
     },
   ]
 
@@ -173,58 +255,89 @@ export function ExportDialog() {
   const totalCount = effective?.total ?? 0
   const fileName = `wensu_export_${rootDate}.${archiveExt(format, totalCount)}`
 
-  /**
-   * Q-03：导出地址（GET + attachment）。
-   * 有当前有效范围时给出可点链接；范围无效（没有会话 / 没勾选）时返回 null，
-   * 由 onClick 兜底走 onConfirm() 弹出校验错误。
-   */
-  const exportUrl = useMemo(() => {
-    if (scope === 'current' && !conversationId) return null
-    if (scope === 'selected' && selectedIds.length === 0) return null
-    const params = new URLSearchParams({
-      scope,
-      format,
-      citations: String(include.citations),
-      retrieval: String(include.retrieval),
-      verification: String(include.verification),
-      metadata: String(include.metadata),
-    })
+  const exportEnabled =
+    Boolean(scope && enabledMap[scope]) &&
+    !busy &&
+    (effective ? effective.total > 0 : true)
+
+  const exportQuery = useMemo(() => {
+    if (!scope || !enabledMap[scope]) return null
     const ids = scope === 'current'
       ? (conversationId ? [conversationId] : [])
       : scope === 'selected'
         ? [...selectedIds]
         : []
-    if (ids.length) params.set('ids', ids.join(','))
-    if (conversationId) params.set('current_id', conversationId)
-    return `${API_BASE}/export/conversations/file?${params.toString()}`
-  }, [scope, conversationId, selectedIds, format, include])
+    return {
+      scope,
+      format,
+      citations: include.citations,
+      retrieval: include.retrieval,
+      verification: include.verification,
+      metadata: include.metadata,
+      ids: ids.length ? ids.join(',') : undefined,
+      current_id: scope === 'current' && conversationId ? conversationId : undefined,
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, conversationId, selectedIds, format, include, currentEnabled, selectedEnabled, allEnabled])
 
-  /** 范围非法时只负责给出明确错误文案（链接本身不可用） */
-  const onConfirm = async () => {
-    if (scope === 'current' && !conversationId) {
-      setError('先在问答页发起一次对话，再导出当前会话')
+  /**
+   * 导出：先真实请求后端并检查 HTTP 状态码，成功拿到文件流后再触发下载；
+   * 后端返回 400/500 时留在弹窗展示真实错误原因，绝不弹「已开始下载」假成功。
+   */
+  const handleExport = async () => {
+    if (!scope || !exportEnabled || !exportQuery) {
+      const fallback =
+        scope === 'current'
+          ? '当前会话不可导出：请确认正在问答详情页且会话非空'
+          : scope === 'selected'
+            ? '请先勾选要导出的会话'
+            : '当前范围没有可导出的会话记录'
+      setError(fallback)
       return
     }
-    if (scope === 'selected' && selectedIds.length === 0) {
-      setError('先到历史页勾选要导出的会话')
-      return
+    setBusy(true)
+    setError(null)
+    try {
+      const { blob, filename } = await requestBlob('/export/conversations/file', {
+        method: 'GET',
+        query: exportQuery,
+      })
+      saveBlobToFile(blob, filename || fileName)
+      toast('会话文件已开始下载', 'ok')
+      closeDialog()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '导出失败，请稍后重试'
+      setError(message)
+      toast(`导出失败：${message}`, 'error')
+    } finally {
+      setBusy(false)
     }
-    setError('导出参数异常，请重新选择范围')
   }
 
   return (
     <Dialog.Root open={open} onOpenChange={(v) => (v ? setOpen(true) : closeDialog())}>
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
-        <Dialog.Content className="modal" aria-describedby={undefined}>
+        <Dialog.Content
+          className="modal"
+          aria-describedby={undefined}
+          data-export-dialog="true"
+          onCloseAutoFocus={(e) => {
+            const prev = prevFocusRef.current
+            if (prev && prev.isConnected) {
+              e.preventDefault()
+              prev.focus()
+            }
+          }}
+        >
           <div className="m-head">
             <div>
               <Dialog.Title asChild>
                 <h3>导出问答记录</h3>
               </Dialog.Title>
-              <p>导出的 JSON 数据包与 DeepSeek 网页版导出结构一致，可直接导入或用于归档。</p>
+              <p>导出为结构化 JSON 包、Markdown 或 PDF 归档文件，可留存引用片段与校验信息。</p>
             </div>
-            <Dialog.Close className="icon-btn" style={{ marginLeft: 'auto' }} title="关闭">
+            <Dialog.Close className="icon-btn" style={{ marginLeft: 'auto' }} title="关闭" aria-label="关闭导出弹窗">
               <X size={18} />
             </Dialog.Close>
           </div>
@@ -238,6 +351,7 @@ export function ExportDialog() {
                     key={f.id}
                     type="button"
                     className={`fmt ${format === f.id ? 'on' : ''}`}
+                    aria-pressed={format === f.id}
                     onClick={() => setFormat(f.id)}
                   >
                     <div className="fi2">{f.icon}</div>
@@ -249,48 +363,79 @@ export function ExportDialog() {
 
               <div className="f-label">导出范围</div>
               <div className="opt-list">
-                {scopeOptions.map((opt) => (
-                  <div
-                    key={opt.id}
-                    className={`opt ${scope === opt.id ? 'on' : ''} ${opt.disabled ? 'disabled' : ''}`}
-                    onClick={() => pickScope(opt.id)}
-                  >
-                    <Checkbox.Root
-                      className="cbx"
-                      checked={scope === opt.id}
-                      onCheckedChange={() => pickScope(opt.id)}
+                {scopeOptions.map((opt) => {
+                  const cbId = `export-scope-${opt.id}`
+                  return (
+                    <div
+                      key={opt.id}
+                      className={`opt ${scope === opt.id ? 'on' : ''} ${opt.disabled ? 'disabled' : ''}`}
                     >
-                      <Checkbox.Indicator>
-                        <Check size={10} />
-                      </Checkbox.Indicator>
-                    </Checkbox.Root>
-                    {opt.label}
-                    <span className="hint">{opt.hint}</span>
-                  </div>
-                ))}
+                      <Checkbox.Root
+                        id={cbId}
+                        className="cbx"
+                        checked={scope === opt.id}
+                        disabled={opt.disabled}
+                        aria-label={opt.label}
+                        onCheckedChange={(v) => {
+                          if (v === true) pickScope(opt.id)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            if (!e.repeat && !opt.disabled) pickScope(opt.id)
+                          }
+                        }}
+                      >
+                        <Checkbox.Indicator>
+                          <Check size={10} strokeWidth={3.2} />
+                        </Checkbox.Indicator>
+                      </Checkbox.Root>
+                      <label htmlFor={cbId} className="opt-text">
+                        <span>{opt.label}</span>
+                        <span className="hint">{opt.hint}</span>
+                      </label>
+                    </div>
+                  )
+                })}
               </div>
 
               <div className="f-label">包含内容</div>
               <div className="opt-list">
-                {INCLUDE_ITEMS.map((item) => (
-                  <div
-                    key={item.key}
-                    className={`opt ${include[item.key] ? 'on' : ''}`}
-                    onClick={() => toggleInclude(item.key)}
-                  >
-                    <Checkbox.Root
-                      className="cbx"
-                      checked={include[item.key]}
-                      onCheckedChange={() => toggleInclude(item.key)}
+                {INCLUDE_ITEMS.map((item) => {
+                  const cbId = `export-inc-${item.key}`
+                  return (
+                    <div
+                      key={item.key}
+                      className={`opt ${include[item.key] ? 'on' : ''}`}
                     >
-                      <Checkbox.Indicator>
-                        <Check size={10} />
-                      </Checkbox.Indicator>
-                    </Checkbox.Root>
-                    {item.label}
-                    {item.hint && <span className="hint">{item.hint}</span>}
-                  </div>
-                ))}
+                      <Checkbox.Root
+                        id={cbId}
+                        className="cbx"
+                        checked={include[item.key]}
+                        aria-label={item.label}
+                        onCheckedChange={(v) => {
+                          setInclude((prev) => ({ ...prev, [item.key]: v === true }))
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            if (!e.repeat) setInclude((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                          }
+                        }}
+                      >
+                        <Checkbox.Indicator>
+                          <Check size={10} strokeWidth={3.2} />
+                        </Checkbox.Indicator>
+                      </Checkbox.Root>
+                      <label htmlFor={cbId} className="opt-text">
+                        <span>{item.label}</span>
+                        {item.hint && <span className="hint">{item.hint}</span>}
+                      </label>
+                    </div>
+                  )
+                })}
               </div>
             </div>
 
@@ -332,7 +477,11 @@ export function ExportDialog() {
               <div className="export-meta">
                 文件名：<span className="export-file">{fileName}</span>
                 <br />
-                预计大小 约 {formatSize(effective?.estimated_kb ?? 0)} · {effective?.total ?? 0} 条会话
+                预计大小（JSON 归档估算）约 {formatSize(effective?.estimated_kb ?? 0)}
+                {effective?.estimated_uncompressed_kb != null
+                  ? `（解压约 ${formatSize(effective.estimated_uncompressed_kb)}）`
+                  : ''}{' '}
+                · {effective?.total ?? 0} 条会话
               </div>
             </div>
           </div>
@@ -346,29 +495,15 @@ export function ExportDialog() {
             <button type="button" className="btn" onClick={closeDialog} disabled={busy}>
               取消
             </button>
-            {/* Q-03：让"导出"本身就是一个真链接（href + download）。
-                之前用 blob + a.click()，同一页面会话内第二次导出会被浏览器的
-                「多文件自动下载」策略静默拦掉（接口 200、无文件）。
-                原生 <a download> 每次都是用户点击的独立下载，不会被拦。 */}
-            <a
-              className={`btn primary${exportUrl ? '' : ' is-disabled'}`}
-              href={exportUrl ?? undefined}
-              download={fileName}
-              role="button"
-              aria-disabled={!exportUrl}
-              onClick={(e) => {
-                if (!exportUrl) {
-                  e.preventDefault()
-                  void onConfirm()
-                  return
-                }
-                toast('会话打包已开始下载', 'ok')
-                closeDialog()
-              }}
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!exportEnabled}
+              onClick={() => void handleExport()}
             >
               <Download size={16} />
-              导出
-            </a>
+              {busy ? '打包导出中…' : '导出'}
+            </button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

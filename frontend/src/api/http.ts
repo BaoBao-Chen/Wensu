@@ -142,3 +142,17 @@ export async function requestBlob(
   const blob = await res.blob()
   return { blob, filename: fileNameFromDisposition(res, 'export.bin') }
 }
+
+/** 将已校验成功的 Blob 触发浏览器下载（用户手势内每次单独触发一个文件） */
+export function saveBlobToFile(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.rel = 'noopener'
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+}

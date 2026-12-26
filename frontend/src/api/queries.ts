@@ -135,17 +135,22 @@ export interface ConversationQuery {
   pinned?: boolean
 }
 
-/** 问答历史会话列表（契约 §6.1；后端列表项字段为 id/title/pinned/updated_at，扩展字段缺失时给空值） */
+/** 问答历史会话列表（契约 §6.1）；返回 items 与后端真实 total，避免分页截断后角标恒为 20 */
+export interface ConversationListResult {
+  items: ConversationSummary[]
+  total: number
+}
+
 export function useConversations(params: ConversationQuery = {}) {
-  const { query, page, pageSize, pinned } = params
-  return useQuery<ConversationSummary[]>({
+  const { query, page = 1, pageSize = 100, pinned } = params
+  return useQuery<ConversationListResult>({
     queryKey: ['conversations', query, page, pageSize, pinned],
     queryFn: async () => {
-      if (API_MODE === 'mock') return []
+      if (API_MODE === 'mock') return { items: [], total: 0 }
       const res = await request<PageEnvelope<ConversationSummary>>('/conversations', {
         query: { query, page, page_size: pageSize, pinned },
       })
-      return res.items.map((c) => ({
+      const items = res.items.map((c) => ({
         conversation_id: c.conversation_id ?? (c as { id?: string }).id,
         title: c.title,
         first_question: c.first_question || c.title,
@@ -155,6 +160,8 @@ export function useConversations(params: ConversationQuery = {}) {
         doc_names: c.doc_names ?? [],
         badges: c.badges ?? [],
       }))
+      const total = typeof res.total === 'number' ? res.total : items.length
+      return { items, total }
     },
   })
 }

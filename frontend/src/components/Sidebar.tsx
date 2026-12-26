@@ -1,8 +1,11 @@
-import { NavLink, useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Clock, Columns2, Download, Folder, Plus } from 'lucide-react'
 import { useConversations, useStats } from '@/api/queries'
 import { useUiStore } from '@/store/uiStore'
 import { groupConversations, type ConversationGroup } from '@/lib/conversations'
+import { resolveUserIdentity } from '@/lib/userIdentity'
 import { formatRelativeTime } from '@/lib/utils'
 import type { ConversationSummary } from '@/api/types'
 
@@ -52,14 +55,26 @@ function ChatGroup({
   )
 }
 
+const { displayName: USER_DISPLAY_NAME, spaceLabel: USER_SPACE_LABEL } = resolveUserIdentity(
+  import.meta.env as Record<string, unknown>,
+)
+
 export function Sidebar() {
   const navigate = useNavigate()
   const setExportOpen = useUiStore((s) => s.setExportOpen)
   // 侧栏计数取真实接口；未就绪时不显示角标，避免先闪一个错数字
   const { data: stats } = useStats()
-  const { data: conversations, isLoading } = useConversations()
+  const { data: conversationPage, isLoading } = useConversations()
+  const conversations = conversationPage?.items
   const docCount = stats?.documents
-  const historyCount = conversations?.length
+  const historyCount = conversationPage?.total
+  const location = useLocation()
+  const queryClient = useQueryClient()
+
+  // 路由变化（含新问答创建后 /chat/new → /chat/:id）刷新会话列表与「问答历史」总数角标
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+  }, [location.pathname, queryClient])
 
   const groups = groupConversations(conversations ?? [])
 
@@ -142,10 +157,10 @@ export function Sidebar() {
       </div>
 
       <div className="side-foot">
-        <div className="avatar">珲</div>
+        <div className="avatar">{USER_DISPLAY_NAME.slice(0, 1)}</div>
         <div className="user-meta">
-          <div className="user-name">李</div>
-          <div className="user-plan">本科生 · 毕设空间</div>
+          <div className="user-name">{USER_DISPLAY_NAME}</div>
+          <div className="user-plan">{USER_SPACE_LABEL}</div>
         </div>
         <button className="icon-btn" title="导出全部记录" onClick={() => setExportOpen(true)}>
           <Download size={18} />
