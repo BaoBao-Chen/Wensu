@@ -49,15 +49,16 @@ import {
   buildMatrixIndex,
   deriveCandidate,
   getPair,
-  isSelectable,
   resolveMachine,
   type DerivedCandidate,
 } from '@/lib/feasibilityMatrix'
+import { canAddDoc, isDocReady, MAX_COMPARE_DOCS, statusBlockReason } from '@/lib/compareSelection'
+import { docIdTail, duplicateSelectedNames } from '@/lib/histCmpPlanFixes'
 import '@/styles/compare-feasibility.css'
 import '@/styles/compare-ext.css'
 
-/** 一次最多勾选的文档数（与后端 compare_max_docs 对齐） */
-const MAX_DOCS = 4
+/** 一次最多勾选的文档数（与后端 compare_max_docs、uiStore 对齐） */
+const MAX_DOCS = MAX_COMPARE_DOCS
 
 /** P-07 固定六选项；顺序即展示顺序，默认全选 */
 const DIMENSION_OPTIONS = [
@@ -141,6 +142,13 @@ export function ComparePage() {
   const docs = useMemo(() => docsEnv?.items ?? [], [docsEnv])
   const allDocIds = useMemo(() => docs.map((d) => d.doc_id), [docs])
 
+  // M-062：同名文档计数，用于在卡片上附尾号区分
+  const nameCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const d of docs) m.set(d.doc_name, (m.get(d.doc_name) ?? 0) + 1)
+    return m
+  }, [docs])
+
   const detailMutation = useCompareDetailApi()
   const historyQuery = useCompareListApi(20)
 
@@ -159,16 +167,26 @@ export function ComparePage() {
   const [restoringId, setRestoringId] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
+  // M-062：已选集合中的重复标题（疑似同一文件重复入库）
+  const dupSelectedNames = useMemo(
+    () => duplicateSelectedNames(selected, docs),
+    [selected, docs],
+  )
+
   // 整矩阵快照：进页面拉一次；切换首篇只在本地索引派生，不发逐篇请求
   const matrixQuery = useFeasibilityMatrix()
   const matrix = matrixQuery.data ?? null
   const index = useMemo(() => buildMatrixIndex(matrix?.items), [matrix])
 
-  // L-12：挂载 / 文档清单加载后，把 store 里跨页勾选的文档同步进本地选择态（过滤悬空 id）
+  // L-12：挂载 / 文档清单加载后，把 store 里跨页勾选的文档同步进本地选择态
+  // M-048：过滤悬空 / 不存在的 id，并按 MAX_DOCS 截断；净化后回写 store，保持集合干净
   useEffect(() => {
     const known = new Set(allDocIds)
-    const synced = store.compareDocIds.filter((id) => known.has(id))
+    const synced = store.compareDocIds.filter((id) => known.has(id)).slice(0, MAX_DOCS)
     setSelected((prev) => (JSON.stringify(prev) !== JSON.stringify(synced) ? synced : prev))
+    if (JSON.stringify(store.compareDocIds) !== JSON.stringify(synced)) {
+      store.setCompareDocIds(synced)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.compareDocIds, allDocIds.join(',')])
 
@@ -196,7 +214,13 @@ export function ComparePage() {
       return
     }
     if (machine === 'EVALUATING') return
-    if (selected.length === 1 && !isSelectable(candFor(id))) return
+    // M-049：不论当前选了 0 篇还是 1 篇，非就绪 / 不可比文档一律拦截并给原因
+    const doc = docs.find((d) => d.doc_id === id)
+    const check = canAddDoc({ targetId: id, targetStatus: doc?.status, selected, matrix })
+    if (!check.ok) {
+      setCapHint(check.reason)
+      return
+    }
     const next = [...selected, id]
     setSelected(next)
     syncStore(next)
@@ -486,36 +510,59 @@ export function ComparePage() {
         {docs.map((p) => {
           const on = pickIds.includes(p.doc_id)
           const cand = candFor(p.doc_id)
+          const statusNotReady = !isDocReady(p.status)
           const blocked = machine === 'READY' && cand?.state === 'blocked'
           const unknown = machine === 'READY' && cand?.state === 'unknown'
+          const disabled = blocked || unknown || statusNotReady || machine === 'EVALUATING'
+          const reason = statusNotReady ? statusBlockReason(p.status) : cand?.reason
+          const dup = (nameCounts.get(p.doc_name) ?? 0) > 1
           const cls = [
             'pick',
             on ? 'on' : '',
-            machine === 'READY' && !on && cand != null
-              ? cand.state === 'feasible'
-                ? 'pick--feasible'
-                : cand.state === 'blocked'
-                  ? 'pick--blocked'
-                  : 'pick--unknown'
-              : '',
+            statusNotReady
+              ? 'pick--blocked'
+              : machine === 'READY' && !on && cand != null
+                ? cand.state === 'feasible'
+                  ? 'pick--feasible'
+                  : cand.state === 'blocked'
+                    ? 'pick--blocked'
+                    : 'pick--unknown'
+                : '',
           ]
             .filter(Boolean)
             .join(' ')
-          const reason = cand?.reason
+          const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return
+            e.preventDefault()
+            if (e.repeat) return
+            toggle(p.doc_id)
+          }
           return (
             <div
               key={p.doc_id}
               className={cls}
-              data-reason={blocked || unknown ? reason : undefined}
-              title={blocked || unknown ? reason : undefined}
-              aria-disabled={blocked || unknown || machine === 'EVALUATING' || undefined}
-              aria-pressed={on || undefined}
+              role="checkbox"
+              tabIndex={disabled ? -1 : 0}
+              aria-checked={on}
+              aria-disabled={disabled || undefined}
+              data-reason={disabled ? reason : undefined}
+              title={disabled ? reason : p.doc_name}
               onClick={() => toggle(p.doc_id)}
+              onKeyDown={onKeyDown}
             >
               <span className="cb">
                 <Check size={10} />
               </span>
-              {p.doc_name}
+              <span className="pick-name">{p.doc_name}</span>
+              {dup && (
+                <span
+                  className="pick-id"
+                  title={`doc_id: ${p.doc_id}`}
+                  style={{ color: 'var(--ink-4)', fontSize: 10, fontWeight: 400 }}
+                >
+                  #{docIdTail(p.doc_id)}
+                </span>
+              )}
               <span className="pg">{p.pages != null ? `${p.pages}p` : '—'}</span>
             </div>
           )
@@ -533,6 +580,13 @@ export function ComparePage() {
         <div className="cmp-eval-hint" role="status">
           <ShieldAlert size={13} />
           {capHint}
+        </div>
+      )}
+
+      {dupSelectedNames.length > 0 && (
+        <div className="cmp-eval-hint" role="status" style={{ color: 'var(--orange)' }}>
+          <ShieldAlert size={13} />
+          已选文档中存在同名文档（{dupSelectedNames.join('、')}），请确认不是同一文件重复入库。
         </div>
       )}
 

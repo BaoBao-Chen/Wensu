@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -44,9 +44,11 @@ export function Topbar() {
   const setExportOpen = useUiStore((s) => s.setExportOpen)
 
   const [menuOpen, setMenuOpen] = useState(false)
-  const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [infoOpen, setInfoOpen] = useState(false)
+  // M-051：快捷键 / 系统信息浮层互斥（同一时刻至多一个打开），避免多浮层 Esc 并行监听
+  const [overlay, setOverlay] = useState<'shortcuts' | 'info' | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
 
   const title = TITLES.find((t) => t.match.test(location.pathname))?.title ?? '新建问答'
 
@@ -80,18 +82,38 @@ export function Topbar() {
     }
   }, [menuOpen])
 
-  // Esc 关闭快捷键 / 系统信息浮层
+  // M-051：关闭浮层并把焦点还原到触发按钮
+  const closeOverlay = useCallback(() => {
+    setOverlay(null)
+    triggerRef.current?.focus?.()
+    triggerRef.current = null
+  }, [])
+
+  const openOverlay = useCallback((which: 'shortcuts' | 'info') => {
+    triggerRef.current =
+      (menuRef.current?.querySelector('button') as HTMLElement | null) ??
+      (document.activeElement as HTMLElement | null)
+    setOverlay(which)
+    setMenuOpen(false)
+  }, [])
+
+  // Esc 只关闭当前最上层浮层（互斥后至多一个浮层）
   useEffect(() => {
-    if (!shortcutsOpen && !infoOpen) return
+    if (!overlay) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShortcutsOpen(false)
-        setInfoOpen(false)
+        e.stopPropagation()
+        closeOverlay()
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [shortcutsOpen, infoOpen])
+  }, [overlay, closeOverlay])
+
+  // 浮层打开后焦点进入面板；关闭后由 closeOverlay 把焦点还给触发按钮
+  useEffect(() => {
+    if (overlay) panelRef.current?.focus()
+  }, [overlay])
 
   const onExport = () => {
     setExportOpen(true)
@@ -180,10 +202,7 @@ export function Topbar() {
                 type="button"
                 role="menuitem"
                 className="more-item"
-                onClick={() => {
-                  setShortcutsOpen(true)
-                  setMenuOpen(false)
-                }}
+                onClick={() => openOverlay('shortcuts')}
               >
                 <Keyboard size={15} />
                 快捷键
@@ -192,10 +211,7 @@ export function Topbar() {
                 type="button"
                 role="menuitem"
                 className="more-item"
-                onClick={() => {
-                  setInfoOpen(true)
-                  setMenuOpen(false)
-                }}
+                onClick={() => openOverlay('info')}
               >
                 <Info size={15} />
                 系统信息
@@ -215,72 +231,54 @@ export function Topbar() {
         </div>
       </div>
 
-      {/* 快捷键说明浮层 */}
-      {shortcutsOpen && (
-        <div className="shell-overlay" onMouseDown={() => setShortcutsOpen(false)}>
+      {/* M-051：快捷键 / 系统信息浮层（互斥，role=dialog + aria-modal，Esc 关闭后焦点还原） */}
+      {overlay && (
+        <div className="shell-overlay" onMouseDown={closeOverlay}>
           <div
+            ref={panelRef}
             className="shell-panel"
             role="dialog"
-            aria-label="快捷键"
+            aria-modal="true"
+            aria-label={overlay === 'shortcuts' ? '快捷键' : '系统信息'}
+            tabIndex={-1}
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="shell-panel-head">
-              <h3>快捷键</h3>
+              <h3>{overlay === 'shortcuts' ? '快捷键' : '系统信息'}</h3>
               <button
                 type="button"
                 className="shell-close"
                 aria-label="关闭"
-                onClick={() => setShortcutsOpen(false)}
+                onClick={closeOverlay}
               >
                 ×
               </button>
             </div>
-            <div className="shortcut-list">
-              {SHORTCUTS.map((s) => (
-                <div key={s.desc} className="shortcut-row">
-                  <span className="shortcut-keys">
-                    {s.keys.map((k) => (
-                      <kbd key={k}>{k}</kbd>
-                    ))}
-                  </span>
-                  <span className="shortcut-desc">{s.desc}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 系统信息浮层：字段全部来自 /api/health 真实响应 */}
-      {infoOpen && (
-        <div className="shell-overlay" onMouseDown={() => setInfoOpen(false)}>
-          <div
-            className="shell-panel"
-            role="dialog"
-            aria-label="系统信息"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div className="shell-panel-head">
-              <h3>系统信息</h3>
-              <button
-                type="button"
-                className="shell-close"
-                aria-label="关闭"
-                onClick={() => setInfoOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-            <div className="info-list">
-              {infoRows.map((row) => (
-                <div key={row.label} className="info-row">
-                  <span className="info-label">{row.label}</span>
-                  <span className="info-value" title={row.value}>
-                    {row.value}
-                  </span>
-                </div>
-              ))}
-            </div>
+            {overlay === 'shortcuts' ? (
+              <div className="shortcut-list">
+                {SHORTCUTS.map((s) => (
+                  <div key={s.desc} className="shortcut-row">
+                    <span className="shortcut-keys">
+                      {s.keys.map((k) => (
+                        <kbd key={k}>{k}</kbd>
+                      ))}
+                    </span>
+                    <span className="shortcut-desc">{s.desc}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="info-list">
+                {infoRows.map((row) => (
+                  <div key={row.label} className="info-row">
+                    <span className="info-label">{row.label}</span>
+                    <span className="info-value" title={row.value}>
+                      {row.value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

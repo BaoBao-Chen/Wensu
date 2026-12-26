@@ -46,8 +46,16 @@ import { streamSummary, type SummaryOut } from '@/api/summaries'
 import { ConfirmButton } from '@/components/ui/ConfirmButton'
 import { ACCEPT_ATTR, DEFAULT_MAX_UPLOAD_MB, validateUploadFiles } from '@/lib/uploadValidation'
 import { copyText } from '@/lib/download'
-import { useUiStore } from '@/store/uiStore'
+import { useUiStore, MAX_COMPARE_DOCS } from '@/store/uiStore'
 import { toast } from '@/store/toastStore'
+import {
+  buildLibrarySearchParams,
+  isPdfDoc,
+  normalizeOrder,
+  parsePageParam,
+  segIndexForStatus,
+  totalPagesFor,
+} from '@/lib/libraryPlanFixes'
 import type {
   ChapterNode,
   DocCategory,
@@ -127,12 +135,17 @@ export function LibraryPage() {
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  // Q-12：页码进 URL（?page=），刷新 / 前进后退都保持同一页；越界由后端 total 纠正
-  const pageFromUrl = Math.max(1, Number(searchParams.get('page') ?? '1') || 1)
-  const [seg, setSeg] = useState(0)
-  const [keyword, setKeyword] = useState('')
-  const [page, setPage] = useState(pageFromUrl)
-  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
+  // Q-12：页码进 URL（?page=），刷新 / 前进后退都保持同一页；非法/越界页码由下方 effect 钳制回落
+  const SEG_STATUSES = SEGS.map((s) => s.status)
+  const rawPage = parsePageParam(searchParams.get('page'))
+  const initialSeg = segIndexForStatus(
+    (searchParams.get('seg') ?? undefined) as DocStatus | undefined,
+    SEG_STATUSES,
+  )
+  const [seg, setSeg] = useState(initialSeg)
+  const [keyword, setKeyword] = useState(searchParams.get('keyword') ?? '')
+  const [page, setPage] = useState(rawPage ?? 1)
+  const [order, setOrder] = useState<'asc' | 'desc'>(normalizeOrder(searchParams.get('order')))
   const [view, setView] = useState<'grid' | 'list'>('list')
   /** Q-08：从 ⌘K 命中文档跳进来时，高亮 + 滚动到该卡片 */
   const [flashDocId, setFlashDocId] = useState<string | null>(null)
@@ -149,6 +162,37 @@ export function LibraryPage() {
       { replace: true },
     )
   }
+
+  // M-023：?page=abc / -1 等非法参数 → replace 清洗掉，地址栏不留脏参数（界面已按第 1 页渲染）
+  useEffect(() => {
+    const raw = searchParams.get('page')
+    if (raw != null && parsePageParam(raw) == null) {
+      setSearchParams(
+        (prev) => {
+          const params = new URLSearchParams(prev)
+          params.delete('page')
+          return params
+        },
+        { replace: true },
+      )
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // M-060：关键词 / 分段 / 排序方向同步进 URL（replace，不堆历史栈）；保留 ?doc= 等既有参数
+  useEffect(() => {
+    setSearchParams(
+      (prev) =>
+        buildLibrarySearchParams(prev, {
+          keyword,
+          segStatus: SEG_STATUSES[seg],
+          order,
+          resetPage: false,
+        }),
+      { replace: true },
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyword, seg, order])
 
   const selectedDocId = useUiStore((s) => s.selectedDocId)
   const selectDoc = useUiStore((s) => s.selectDoc)
@@ -168,6 +212,15 @@ export function LibraryPage() {
   })
   const docs = envelope?.items ?? []
   const total = envelope?.total ?? 0
+
+  // M-023：拿到后端 total 后，把越界页码钳制回最后一页（replace 清洗 URL），
+  // 避免 ?page=999999 这类越界请求落到空页后显示误导性「先上传文档」且分页器消失
+  useEffect(() => {
+    if (isLoading) return
+    const tp = totalPagesFor(total, PAGE_SIZE)
+    if (page > tp) gotoPage(tp)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, total, page])
   // 第四块「已完成解析」分子取全局已解析总数（不受当前筛选 / 分页影响）
   const { data: indexedEnvelope } = useDocuments({ status: 'indexed', pageSize: 1 })
 
@@ -277,7 +330,10 @@ export function LibraryPage() {
       window.setTimeout(() => panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80)
     }
     // 用完清掉 state，避免刷新重复触发；?doc= 由下面的专用 effect 统一处理
-    navigate({ pathname: '/library', search: searchParams.toString() }, { replace: true, state: {} })
+    // M-023：顺带清掉非法 ?page=（abc/-1），避免脏参数残留在地址栏
+    const cleanedParams = new URLSearchParams(searchParams)
+    if (parsePageParam(cleanedParams.get('page')) == null) cleanedParams.delete('page')
+    navigate({ pathname: '/library', search: cleanedParams.toString() }, { replace: true, state: {} })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -531,8 +587,7 @@ export function LibraryPage() {
       { docId: doc.doc_id },
       {
         onSuccess: () => {
-          // 删除后空页回落上一页（L-13）
-          if (docs.length === 1 && page > 1) gotoPage(page - 1)
+          // 删除后若当前页变空 / 越界，统一由 totalPages 钳制 effect 回落到合法页（M-023）
           void queryClient.invalidateQueries({ queryKey: ['documents'] })
           void queryClient.invalidateQueries({ queryKey: ['stats'] })
         },
@@ -555,7 +610,19 @@ export function LibraryPage() {
     const url = `${API_BASE}/documents/${encodeURIComponent(selected.doc_id)}/file${
       pageNo != null ? `#page=${pageNo}` : ''
     }`
-    window.open(url, '_blank', 'noopener')
+    // M-007：仅 PDF 允许新窗口内联预览；非 PDF（docx/md/html/htm…）一律走附件下载，
+    // 即使后端响应头尚未收紧，前端也不会在本站源上下文内渲染 HTML 原件
+    if (isPdfDoc(selected.file_type, selected.filename, selected.doc_name)) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+      return
+    }
+    const a = document.createElement('a')
+    a.href = url
+    a.download = selected.doc_name || 'document'
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
   }
 
   // —— 摘要生成（L-02 全文 / L-03 本章） ——
@@ -681,17 +748,30 @@ export function LibraryPage() {
   const onCompare = (doc: DocumentSummary) => {
     if (compareDocIds.includes(doc.doc_id)) {
       removeFromCompare(doc.doc_id)
+      toast(`已移出对比（当前 ${compareDocIds.length - 1}/${MAX_COMPARE_DOCS} 篇）`, 'warn')
+      return
+    }
+    // M-048：达上限时 store 已自动拦截，这里给出明确提示；不强制跳页，留在库内连续勾选
+    if (compareDocIds.length >= MAX_COMPARE_DOCS) {
+      toast(`最多选择 ${MAX_COMPARE_DOCS} 篇文档`, 'warn')
       return
     }
     addToCompare(doc.doc_id)
-    navigate('/compare')
+    toast(`已加入对比（当前 ${compareDocIds.length + 1}/${MAX_COMPARE_DOCS} 篇）`, 'ok')
   }
 
   const flatChapters = flattenTree(chapters ?? [], collapsed)
   const indexedCount = indexedEnvelope?.total ?? 0
   const chapterBadge = selected?.chapters ?? chapters?.length ?? 0
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const totalPages = totalPagesFor(total, PAGE_SIZE)
+  const hasFilters = keyword.trim() !== '' || seg !== 0
+
+  const clearFilters = () => {
+    setSeg(0)
+    setKeyword('')
+    gotoPage(1)
+  }
 
   return (
     <section className="view">
@@ -855,9 +935,20 @@ export function LibraryPage() {
         </div>
         <div className="right">
           <button
+            className="chip-filter"
+            title="前往跨文档对比"
+            onClick={() => navigate('/compare')}
+          >
+            <Columns2 size={13} />
+            对比 {compareDocIds.length}/{MAX_COMPARE_DOCS}
+          </button>
+          <button
             className={`chip-filter${order === 'asc' ? ' sort-on' : ''}`}
             title="按上传时间排序"
-            onClick={() => setOrder((o) => (o === 'desc' ? 'asc' : 'desc'))}
+            onClick={() => {
+              setOrder((o) => (o === 'desc' ? 'asc' : 'desc'))
+              gotoPage(1)
+            }}
           >
             <Filter size={13} />
             上传时间 {order === 'desc' ? '↓' : '↑'}
@@ -866,6 +957,7 @@ export function LibraryPage() {
             <button
               className={view === 'list' ? 'on' : ''}
               title="列表视图"
+              aria-pressed={view === 'list'}
               onClick={() => {
                 setView('list')
                 void putPrefs('list')
@@ -876,6 +968,7 @@ export function LibraryPage() {
             <button
               className={view === 'grid' ? 'on' : ''}
               title="网格视图"
+              aria-pressed={view === 'grid'}
               onClick={() => {
                 setView('grid')
                 void putPrefs('grid')
@@ -894,11 +987,24 @@ export function LibraryPage() {
           {!isError && !isLoading && docs.length === 0 && (
             <div className="empty-state lib-empty">
               <div className="empty-title">
-                {keyword.trim() ? `没有匹配「${keyword.trim()}」的文档` : '该筛选条件下暂无文档'}
+                {total > 0
+                  ? '当前页暂无数据'
+                  : hasFilters
+                    ? '未找到匹配文档'
+                    : '文档库暂无文档'}
               </div>
               <div className="empty-hint">
-                {keyword.trim() ? '换个关键词，或调整上方筛选条件试试。' : '先上传文档，解析完成后会出现在这里。'}
+                {total > 0
+                  ? '该页暂时没有内容，可翻到其他页查看。'
+                  : hasFilters
+                    ? '换个关键词，或调整上方筛选条件试试。'
+                    : '先上传文档，解析完成后会出现在这里。'}
               </div>
+              {total === 0 && hasFilters && (
+                <button className="btn sm" onClick={clearFilters}>
+                  清空筛选
+                </button>
+              )}
             </div>
           )}
           {docs.map((doc) => {
@@ -1082,7 +1188,7 @@ export function LibraryPage() {
             )
           })}
 
-          {!isError && !isLoading && docs.length > 0 && (
+          {!isError && !isLoading && total > 0 && (
             <nav className="pager" role="navigation" aria-label="文档分页">
               <span className="pager-count">共 {total} 篇</span>
               <span className="pager-spacer" />
