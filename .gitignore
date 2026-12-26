@@ -65,3 +65,7 @@ backend/eval/_work_*
 backend/eval/datasets/*.full
 backend/data/*.log
 backend/data/*.log.err
+
+# ---- 可比性缓存运行产物（质心二进制 / 命中统计），快照入库作为可复用资产 ----
+backend/data/comparability/centroids/
+backend/data/comparability/cache_stats.json
