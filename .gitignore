@@ -63,3 +63,5 @@ Thumbs.db
 backend/eval/_work_*.txt
 backend/eval/_work_*
 backend/eval/datasets/*.full
+backend/data/*.log
+backend/data/*.log.err
