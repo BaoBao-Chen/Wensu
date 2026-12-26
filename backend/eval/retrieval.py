@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.core.reranker import KeywordOverlapReranker, RerankError
+from app.core.section_index import SectionIndex, title_overlap_ratio
 from app.utils.logger import logger
 
 
@@ -110,10 +111,12 @@ class RetrievalScorer:
         embedder: Any,
         vector_store: Any,
         reranker: Optional[Any] = None,
+        section_index: Optional[Any] = None,
     ) -> None:
         self.embedder = embedder
         self.vector_store = vector_store
         self.reranker = reranker
+        self.section_index = section_index
 
     # ---- 工具 ----
     @staticmethod
@@ -197,6 +200,23 @@ class RetrievalScorer:
         if not candidates:
             return outcome
 
+        # P7：章节聚合候选并入排序池（与线上 ThesisRetriever 同口径）
+        if self.section_index is not None:
+            from app.config import get_settings
+
+            _s = get_settings()
+            if _s.p7_section_recall_enabled:
+                existing = {c.chunk_id for c in candidates}
+                try:
+                    candidates.extend(
+                        self.section_index.section_candidates(
+                            embedding, cfg.collection,
+                            _s.p7_section_recall_top_n, existing,
+                        )
+                    )
+                except Exception as exc:  # pragma: no cover
+                    logger.warning(f"[eval] 章节聚合候选并入失败: {exc}")
+
         texts = [
             self._rerank_text(dict(getattr(c, "metadata", None) or {}), c.text, cfg.include_section_path)
             for c in candidates
@@ -224,7 +244,25 @@ class RetrievalScorer:
                 outcome.reason = f"rerank_error: {exc}"
         outcome.rerank_ms = (time.perf_counter() - t1) * 1000
 
-        outcome.ranked = [self._to_chunk(candidates[i], score) for i, score in order]
+        from app.config import get_settings as _get_settings
+
+        _boost = _get_settings().p7_section_title_boost
+
+        def _boosted(cand: Any, score: float) -> float:
+            if _boost <= 0:
+                return score
+            meta = dict(getattr(cand, "metadata", None) or {})
+            overlap = title_overlap_ratio(
+                query,
+                str(meta.get("section_title") or ""),
+                str(meta.get("section_path") or ""),
+            )
+            return score + _boost * overlap
+
+        outcome.ranked = [
+            self._to_chunk(candidates[i], _boosted(candidates[i], score))
+            for i, score in order
+        ]
         outcome.max_score = max((c.score for c in outcome.ranked), default=0.0)
 
         kept: List[RankedChunk] = []
@@ -240,11 +278,21 @@ class RetrievalScorer:
 
 def build_scorer(rerank_mode: str = "semantic") -> RetrievalScorer:
     """按需构造打分器（语义重排需真实 rerank 服务；关键词基线纯本地）"""
+    from app.config import get_settings
     from app.core.embedder import build_embedder
     from app.core.reranker import build_reranker
+    from app.core.section_index import SectionIndex
     from app.core.vector_store import ChromaVectorStore
 
+    settings = get_settings()
     reranker = build_reranker() if rerank_mode == "semantic" else None
+    store = ChromaVectorStore()
+    section_index = SectionIndex(
+        vector_store=store, include_summary=settings.p7_section_include_summary
+    )
     return RetrievalScorer(
-        embedder=build_embedder(), vector_store=ChromaVectorStore(), reranker=reranker
+        embedder=build_embedder(),
+        vector_store=store,
+        reranker=reranker,
+        section_index=section_index,
     )

@@ -23,6 +23,7 @@ from app.core.reranker import (
     KeywordOverlapReranker,
     RerankError,
 )
+from app.core.section_index import title_overlap_ratio
 from app.core.vector_store import ChromaVectorStore, SearchResult
 from app.utils.logger import logger
 
@@ -97,6 +98,9 @@ class RetrievalOutcome:
     cross_doc_groups: Dict[str, int] = field(default_factory=dict)
     cross_doc_docs_requested: List[str] = field(default_factory=list)
     cross_doc_docs_matched: List[str] = field(default_factory=list)
+    # P7：多文档合并救援的诊断信息（未触发时为空）
+    rescue_reason: str = ""
+    rescue_note: str = ""
 
     @property
     def has_evidence(self) -> bool:
@@ -125,6 +129,12 @@ class RetrievalOutcome:
             payload["cross_doc_groups"] = dict(self.cross_doc_groups)
             payload["cross_doc_docs_requested"] = list(self.cross_doc_docs_requested)
             payload["cross_doc_docs_matched"] = list(self.cross_doc_docs_matched)
+        if self.rescue_reason or self.rescue_note:
+            payload["p7_rescue"] = {
+                "reason": self.rescue_reason,
+                "note": self.rescue_note,
+                "docs_matched": list(self.cross_doc_docs_matched),
+            }
         return payload
 
 
@@ -145,6 +155,11 @@ class ThesisRetriever(BaseRetriever):
     # 分分支门槛：doc_id → branch 映射；branch → 覆盖门槛。两张表都为空时退化为统一阈值
     branch_by_doc_id: Mapping[str, str] = Field(default_factory=dict)
     evidence_min_score_by_branch: Mapping[str, float] = Field(default_factory=dict)
+    # P7：章节聚合索引（None 表示不并入章节候选）；标题命中加分与并入条数
+    section_index: Optional[Any] = Field(default=None, description="P7 章节聚合索引")
+    section_recall_enabled: bool = Field(default=True, description="P7 是否并入章节聚合候选")
+    section_recall_top_n: int = Field(default=6, description="P7 并入排序池的章节条数")
+    section_title_boost: float = Field(default=0.05, description="P7 标题/路径命中加分上限")
 
     def _gate_for(self, metadata: Dict[str, Any]) -> float:
         """按候选片段所属分支取门槛：分支命中覆盖表则用分支值，否则用统一阈值"""
@@ -180,6 +195,19 @@ class ThesisRetriever(BaseRetriever):
             top_k=self.top_k,
         )
         recall_ms = (time.perf_counter() - t0) * 1000
+
+        # P7：章节聚合候选并入排序池（按 chunk_id 去重；索引缺失/开关关闭则跳过）
+        if self.section_index is not None and self.section_recall_enabled:
+            existing = {c.chunk_id for c in candidates}
+            try:
+                candidates.extend(
+                    self.section_index.section_candidates(
+                        embedding, collection, self.section_recall_top_n, existing
+                    )
+                )
+            except Exception as exc:  # pragma: no cover - 聚合索引失败不阻断 chunk 路径
+                logger.warning(f"[P7] 章节聚合候选并入失败: {exc}")
+
         if not candidates:
             return RetrievalOutcome(
                 gate_threshold=self.evidence_min_score,
@@ -219,18 +247,32 @@ class ThesisRetriever(BaseRetriever):
             outcome.rerank_model = "keyword_overlap"
             order = KeywordOverlapReranker(vector_scores).rerank(query, texts).order
 
-        # 2) 硬证据门槛：低于门槛一律丢弃，不再"凑数送 top-3"；门槛可按分支覆盖
+        # 2) 标题命中加分（P7）：问题关键词命中章节标题/路径时按命中率折算加分，
+        #    叠加在重排分上；不改动冻结的证据门槛。
+        def _boosted(cand: SearchResult, score: float) -> float:
+            if self.section_title_boost <= 0:
+                return score
+            meta = cand.metadata or {}
+            overlap = title_overlap_ratio(
+                query,
+                str(meta.get("section_title") or ""),
+                str(meta.get("section_path") or ""),
+            )
+            return score + self.section_title_boost * overlap
+
+        # 3) 硬证据门槛：低于门槛一律丢弃，不再"凑数送 top-3"；门槛可按分支覆盖
         kept: List[EvidenceChunk] = []
         for idx, score in order:
             cand = candidates[idx]
-            if score < self._gate_for(dict(cand.metadata or {})):
+            final_score = _boosted(cand, score)
+            if final_score < self._gate_for(dict(cand.metadata or {})):
                 continue
             kept.append(
                 EvidenceChunk(
                     index=0,
                     chunk_id=cand.chunk_id,
                     text=cand.text,
-                    score=score,
+                    score=final_score,
                     vector_score=vector_scores[idx],
                     metadata=dict(cand.metadata or {}, source=cand.source),
                 )
@@ -353,6 +395,10 @@ def build_langchain_retriever(
     rerank_include_section_path: bool = True,
     branch_by_doc_id: Optional[Mapping[str, str]] = None,
     evidence_min_score_by_branch: Optional[Mapping[str, float]] = None,
+    section_index: Optional[Any] = None,
+    section_recall_enabled: bool = True,
+    section_recall_top_n: int = 6,
+    section_title_boost: float = 0.05,
 ) -> ThesisRetriever:
     return ThesisRetriever(
         vector_store=vector_store,
@@ -364,4 +410,8 @@ def build_langchain_retriever(
         rerank_include_section_path=rerank_include_section_path,
         branch_by_doc_id=dict(branch_by_doc_id or {}),
         evidence_min_score_by_branch=dict(evidence_min_score_by_branch or {}),
+        section_index=section_index,
+        section_recall_enabled=section_recall_enabled,
+        section_recall_top_n=section_recall_top_n,
+        section_title_boost=section_title_boost,
     )

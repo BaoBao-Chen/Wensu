@@ -27,12 +27,20 @@ class _FakeRetriever:
 class _FakeChain:
     """返回预设文本的生成链替身"""
 
+    usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+
     def __init__(self, text: str):
         self.text = text
         self.llm = None
 
     def invoke(self, context: str, question: str, history=None) -> str:
         return self.text
+
+    def invoke_with_meta(self, context: str, question: str, history=None) -> tuple:
+        return self.text, {
+            "finish_reason": "stop", "reasoning_tokens": 0,
+            "body_len": len(self.text), "attempts": 1, "generation_flag": "ok",
+        }
 
     def stream(self, context: str, question: str, history=None) -> Iterator[str]:
         for ch in self.text:

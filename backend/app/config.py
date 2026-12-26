@@ -176,6 +176,16 @@ class Settings(BaseSettings):
         default=True,
         description="送重排时拼接章节路径前缀，缓解同文档候选区分度不足",
     )
+    # ---- P7-rerank 工程优化（默认值保持线上现状，关闭即等价旧行为）----
+    rerank_max_chars_per_doc: int = Field(
+        default=0, ge=0, description="P7-rerank: 单条文档送重排前截断字符数，0=不截断"
+    )
+    rerank_batch_size: int = Field(
+        default=0, ge=0, description="P7-rerank: 单请求文档条数，0=同一题候选一批送完"
+    )
+    rerank_concurrency: int = Field(
+        default=1, ge=1, le=16, description="P7-rerank: 分批并发线程数，1=串行"
+    )
 
     # ---- 编排 ----
     langchain_enabled: bool = Field(
@@ -206,6 +216,11 @@ class Settings(BaseSettings):
 
     # ---- 持久化（阶段3：总结缓存 / 历史 / 对比）----
     app_db_path: str = Field(default="./data/app/smartkb.db", description="SQLite 库文件路径")
+    # 可比性持久化缓存（profile / pair_matrix 快照 + 质心二进制），独立于业务库
+    comparability_dir: str = Field(
+        default="./data/comparability",
+        description="可比性缓存目录：doc_profile/pair_matrix SQLite 快照与质心 f32 文件根目录",
+    )
     history_page_size: int = Field(default=20, gt=0, description="会话列表默认每页条数")
     history_max_page_size: int = Field(default=100, gt=0, description="会话列表每页上限")
     conversation_reuse_window_minutes: int = Field(
@@ -280,6 +295,48 @@ class Settings(BaseSettings):
             "次级跨文档判定（无显式文档 id 时靠对比词 + 引号实体兜底）："
             "默认关闭，避免误伤单文档问答"
         ),
+    )
+
+    # ---- P7：多文档证据合并救援（线上能力，默认开启；关闭即等价旧行为）----
+    # P7: 多文档证据合并救援总开关。关闭后主路径不做分组二次召回、不做合并重试。
+    p7_rescue_enabled: bool = Field(
+        default=True,
+        description="P7: 多文档证据合并救援总开关；关闭时线上行为与 P7 改造前一致",
+    )
+    # P7: 救援探针分组后，至少命中多少篇文档才触发合并（多文档兜底口径）。
+    p7_rescue_min_docs: int = Field(
+        default=2, ge=1, le=6,
+        description="P7: 分组兜底触发合并所需的最少命中文档数",
+    )
+    # P7: 救援通道每篇文档保留的证据条数（与离线消融口径一致）。
+    p7_rescue_per_doc_k: int = Field(
+        default=3, ge=1, le=6, description="P7: 救援通道每篇文档保留证据条数"
+    )
+    # P7: 救援通道每篇文档的向量召回候选数。
+    p7_rescue_per_doc_candidates: int = Field(
+        default=10, ge=1, le=40, description="P7: 救援通道每篇文档向量召回候选数"
+    )
+    # P7: 救援探针召回下限（向量相似度，非生产门槛；evidence_min_score 仍冻结 0.30）。
+    p7_rescue_entry_min_score: float = Field(
+        default=0.15, ge=0.0, le=1.0,
+        description="P7: 救援探针向量相似度下限，仅用于分组候选准入，不改动生产证据门槛",
+    )
+    # P7: 章节级聚合候选并入排序池（章节标题 + 首块/摘要块参与排序）。
+    p7_section_recall_enabled: bool = Field(
+        default=True, description="P7: 章节级聚合候选并入召回排序池"
+    )
+    # P7: 并入排序池的章节聚合条数上限。
+    p7_section_recall_top_n: int = Field(
+        default=6, ge=0, le=20, description="P7: 章节聚合候选并入排序池的条数上限"
+    )
+    # P7: 问题关键词命中 section_title/section_path 时的加分上限（按命中率折算）。
+    p7_section_title_boost: float = Field(
+        default=0.05, ge=0.0, le=0.2,
+        description="P7: 章节标题/路径关键词命中加分上限，叠加在重排分上，不改动门槛",
+    )
+    # P7: 章节聚合代表块是否拼接摘要一句话（summary_one_line）。
+    p7_section_include_summary: bool = Field(
+        default=True, description="P7: 章节聚合代表块拼接摘要一句话"
     )
 
     # ---- 安全 ----

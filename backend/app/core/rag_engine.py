@@ -5,13 +5,14 @@ import hashlib
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, Iterator, List, Optional
+from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Sequence
 
 from app.config import get_settings
 from app.core.answer_verifier import AnswerVerifier, VerificationResult
 from app.core.chunker import RecursiveTextChunker, TextChunk
 from app.core.document_loader import DocumentLoader, LoadedDocument, count_words
 from app.core.embedder import BaseEmbedder, EmbeddingDimensionMismatchError, build_embedder
+from app.core.evidence_rescue import RescueOutcome, attempt_rescue
 from app.core.langchain_chain import RagChain, build_evidence_block
 from app.core.langchain_retriever import (
     EvidenceChunk,
@@ -22,6 +23,7 @@ from app.core.llm_client import ChatMessage, LLMClient, build_llm_client
 from app.core.prompt_manager import PromptManager
 from app.core.claim_verifier import ClaimVerifyResult, ClaimVerifier
 from app.core.entity_attr_gate import EvidenceView, check_cooccurrence
+from app.core.section_index import SectionIndex
 from app.core.refusal import (
     ENTITY_ATTR as REFUSAL_ENTITY_ATTR,
     GATE as REFUSAL_GATE,
@@ -168,6 +170,11 @@ class RAGEngine:
         self.reranker = reranker if reranker is not None else (
             build_reranker() if settings.rerank_enabled else None
         )
+        # P7 章节聚合索引：构造本身不加载数据，首次检索时懒加载
+        self.section_index = SectionIndex(
+            vector_store=self.vector_store,
+            include_summary=settings.p7_section_include_summary,
+        )
         self.lc_retriever = None
         if self._langchain_enabled:
             self.lc_retriever = build_langchain_retriever(
@@ -179,6 +186,10 @@ class RAGEngine:
                 evidence_min_score=settings.evidence_min_score,
                 rerank_include_section_path=settings.rerank_include_section_path,
                 evidence_min_score_by_branch=settings.evidence_min_score_by_branch,
+                section_index=self.section_index,
+                section_recall_enabled=settings.p7_section_recall_enabled,
+                section_recall_top_n=settings.p7_section_recall_top_n,
+                section_title_boost=settings.p7_section_title_boost,
             )
 
     @property
@@ -524,6 +535,97 @@ class RAGEngine:
         outcome.intent_latency_ms = intent_ms
         return outcome
 
+    # ---- P7：多文档证据合并救援 ----
+    def _detect_intent(self, question: str):
+        from app.core.cross_doc import detect_cross_doc
+
+        return detect_cross_doc(
+            question, secondary=self.settings.cross_doc_secondary_detection
+        )
+
+    def _run_rescue(
+        self,
+        question: str,
+        collection: str,
+        current_chunks: List[EvidenceChunk],
+        intent_doc_ids: Optional[Sequence[str]],
+    ) -> RescueOutcome:
+        try:
+            return attempt_rescue(
+                question=question,
+                collection=collection,
+                vector_store=self.vector_store,
+                embedder=self.embedder,
+                reranker=self.reranker,
+                settings=self.settings,
+                current_chunks=current_chunks,
+                intent_doc_ids=intent_doc_ids,
+                include_section_path=self.settings.rerank_include_section_path,
+            )
+        except Exception as exc:  # pragma: no cover - 救援组件缺失/异常时按未触发处理
+            logger.warning(f"[P7] 救援执行异常，按未触发处理: {exc}")
+            return RescueOutcome(triggered=False, note=f"rescue_error: {exc}")
+
+    def _merge_rescue_outcome(
+        self, base: RetrievalOutcome, rescue: RescueOutcome
+    ) -> RetrievalOutcome:
+        """合并主路径证据与救援证据，产出新的检索结果
+
+        口径与既有跨文档分组通道一致：救援证据在 ``grouped_search`` 内已按救援探针
+        向量下限（``p7_rescue_entry_min_score``）准入，这里不再套用问答侧的重排门槛
+        ``evidence_min_score``（冻结 0.30）；主路径证据仍只保留原本就过门槛的那些。
+        合并后无证据时返回空结果，由上层保持原拒答。
+        """
+        assert self.lc_retriever is not None
+        merged: List[EvidenceChunk] = list(base.chunks)
+        seen = {c.chunk_id for c in merged}
+        for chunk in rescue.chunks:
+            if chunk.chunk_id not in seen:
+                merged.append(chunk)
+                seen.add(chunk.chunk_id)
+
+        kept: List[EvidenceChunk] = []
+        for chunk in merged:
+            kept.append(chunk)
+            if len(kept) >= self.settings.rerank_top_k:
+                break
+        for i, chunk in enumerate(kept, start=1):
+            chunk.index = i
+
+        outcome = RetrievalOutcome(
+            chunks=kept,
+            candidates=base.candidates,
+            gate_threshold=self.lc_retriever.evidence_min_score,
+            evidence_max_score=max((c.score for c in kept), default=0.0),
+            evidence_passed=bool(kept),
+            cross_doc=True,
+            cross_doc_groups=dict(rescue.groups),
+            cross_doc_docs_requested=list(rescue.docs_requested),
+            cross_doc_docs_matched=list(rescue.docs_matched),
+            rescue_reason=rescue.reason,
+            rescue_note=rescue.note,
+        )
+        return outcome
+
+    def _gate_rescue(
+        self, question: str, collection: str, outcome: RetrievalOutcome
+    ) -> tuple[RetrievalOutcome, bool]:
+        """闸口级救援：无证据时尝试多文档合并；返回 (新结果, 是否触发救援)"""
+        if (
+            outcome.has_evidence
+            or not self.settings.p7_rescue_enabled
+            or getattr(self, "lc_retriever", None) is None
+            or not hasattr(self, "vector_store")
+        ):
+            return outcome, False
+        intent = self._detect_intent(question)
+        rescue = self._run_rescue(question, collection, [], intent.doc_ids)
+        if rescue.triggered and rescue.chunks:
+            merged = self._merge_rescue_outcome(outcome, rescue)
+            if merged.has_evidence:
+                return merged, True
+        return outcome, False
+
     def _refusal(self, question: str, outcome: Optional[RetrievalOutcome]) -> RAGAnswer:
         """无证据拒答（gate 闸）：话术按配置轮换/固定，且不含任何引用编号"""
         answer = self.prompt_manager.get_no_context(
@@ -736,6 +838,10 @@ class RAGEngine:
         history: Optional[List[ChatMessage]],
     ) -> RAGAnswer:
         outcome = self._retrieve(question, collection)
+
+        # P7 闸口级救援：主路径无证据时，按跨文档意图 / 宽池多文档分组合并证据
+        outcome, rescue_tried = self._gate_rescue(question, collection, outcome)
+
         if not outcome.has_evidence:
             return self._refusal(question, outcome)
 
@@ -747,7 +853,7 @@ class RAGEngine:
         citations = self._to_citations(outcome.chunks)
         context = build_evidence_block(outcome.chunks)
         try:
-            raw = self._chain.invoke(context, question, history)  # type: ignore[union-attr]
+            raw, gen_meta = self._chain.invoke_with_meta(context, question, history)  # type: ignore[union-attr]
         except Exception as exc:
             logger.exception("LangChain 调用失败")
             return RAGAnswer(
@@ -761,9 +867,51 @@ class RAGEngine:
         verification = self._verify(raw, outcome.chunks, citations)
         claim_result = self._run_claim_verify(question, verification.answer, outcome.chunks)
         support_refused = self._support_refused(verification, claim_result)
+
+        # P7 答案级救援：首答即文本拒答且尚未救援过，合并分组证据后只重试一次
+        if (
+            not rescue_tried
+            and self.settings.p7_rescue_enabled
+            and getattr(self, "lc_retriever", None) is not None
+            and hasattr(self, "vector_store")
+            and looks_refusal(verification.answer)
+        ):
+            rescue2 = self._run_rescue(
+                question, collection, outcome.chunks, self._detect_intent(question).doc_ids
+            )
+            if rescue2.triggered and rescue2.chunks:
+                try:
+                    merged = self._merge_rescue_outcome(outcome, rescue2)
+                except Exception as exc:  # pragma: no cover - 合并失败保持原判定
+                    logger.warning(f"[P7] 救援合并失败，保持原判定: {exc}")
+                    merged = None
+                if merged is not None and merged.has_evidence:
+                    outcome = merged
+                    rescue_tried = True
+                    citations = self._to_citations(outcome.chunks)
+                    context = build_evidence_block(outcome.chunks)
+                    try:
+                        raw, gen_meta = self._chain.invoke_with_meta(context, question, history)  # type: ignore[union-attr]
+                    except Exception as exc:
+                        logger.exception("P7 救援重试失败")
+                        return RAGAnswer(
+                            question=question,
+                            answer=f"⚠️ LLM 调用失败: {exc}",
+                            citations=citations,
+                            no_context=False,
+                            retrieval=outcome.metric(),
+                        )
+                    verification = self._verify(raw, outcome.chunks, citations)
+                    claim_result = self._run_claim_verify(
+                        question, verification.answer, outcome.chunks
+                    )
+                    support_refused = self._support_refused(verification, claim_result)
+
         metric = self._attach_refused_by(
             verification.metric(), False, verification.answer, support_refused
         )
+        if gen_meta:
+            metric["generation"] = gen_meta
         if claim_result is not None:
             metric["claim_verify"] = claim_result.metric()
         answer_text = verification.answer
@@ -833,6 +981,7 @@ class RAGEngine:
         history: Optional[List[ChatMessage]],
     ) -> Iterator[dict]:
         outcome = self._retrieve(question, collection)
+        outcome, _ = self._gate_rescue(question, collection, outcome)
         if not outcome.has_evidence:
             refusal = self._refusal(question, outcome)
             yield {"type": "citations", "data": []}
@@ -912,6 +1061,7 @@ class RAGEngine:
             return
 
         outcome = self._retrieve(question, collection)
+        outcome, _ = self._gate_rescue(question, collection, outcome)
         if not outcome.has_evidence:
             refusal = self._refusal(question, outcome)
             yield {"type": "citations", "data": []}

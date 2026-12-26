@@ -206,9 +206,18 @@ _meta_cache_lock = threading.RLock()
 
 
 def invalidate_metadata_cache() -> None:
-    """清空元数据缓存（任何 Chroma 写操作完成后调用）。"""
+    """清空元数据缓存（任何 Chroma 写操作完成后调用）。
+
+    同步清空章节树预聚合索引：索引派生自 metadata 快照，快照失效后旧树即为脏读。
+    """
     with _meta_cache_lock:
         _meta_cache.clear()
+    try:
+        from app.services import section_index
+
+        section_index.invalidate()
+    except Exception as exc:  # pragma: no cover - 索引不可用不阻断写路径
+        logger.warning(f"清空章节树索引失败（忽略）: {exc}")
 
 
 def _iter_collection_metadatas(engine: Any) -> Dict[str, List[Dict[str, Any]]]:

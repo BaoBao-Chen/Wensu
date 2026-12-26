@@ -225,6 +225,10 @@ class AnswerRunner:
             evidence_min_score=cfg.gate,
             rerank_include_section_path=cfg.include_section_path,
             evidence_min_score_by_branch=settings.evidence_min_score_by_branch,
+            section_index=getattr(self.engine, "section_index", None),
+            section_recall_enabled=settings.p7_section_recall_enabled,
+            section_recall_top_n=settings.p7_section_recall_top_n,
+            section_title_boost=settings.p7_section_title_boost,
         )
 
     def answer(self, question: str, collection: str) -> Dict[str, Any]:

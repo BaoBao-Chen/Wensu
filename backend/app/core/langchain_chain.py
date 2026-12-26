@@ -65,8 +65,10 @@ class RagChain:
         self.settings = get_settings()
         self.prompt_manager = prompt_manager or PromptManager(prompts_dir="prompts")
         self._llm = llm
-        # LLM 调用记账：调用次数 / 输入 token / 输出 token（评测侧汇总费用用）
-        self.usage: Dict[str, int] = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+        # LLM 调用记账：调用次数 / 输入 token / 输出 token / 推理 token（评测侧汇总费用用）
+        self.usage: Dict[str, int] = {
+            "calls": 0, "input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
+        }
 
         system_text = self.prompt_manager.get("rag_qa_system")
         human_text = to_lc_template(self.prompt_manager.get("rag_qa"))
@@ -113,16 +115,40 @@ class RagChain:
         """不带输出解析器的链：保留 AIMessage 以便读取 usage 记账"""
         return self.prompt | self.llm
 
+    @staticmethod
+    def _meta_from_message(message: Any) -> Dict[str, Any]:
+        """从 AIMessage 提取 token / finish_reason / 推理 token（无分片时记 0，不报错）"""
+        meta = getattr(message, "usage_metadata", None) or {}
+        details = meta.get("output_token_details") or {}
+        response_meta = getattr(message, "response_metadata", None) or {}
+        finish = response_meta.get("finish_reason")
+        if isinstance(finish, list):
+            finish = finish[0] if finish else None
+        return {
+            "input_tokens": int(meta.get("input_tokens") or 0),
+            "output_tokens": int(meta.get("output_tokens") or 0),
+            "reasoning_tokens": int(details.get("reasoning_tokens") or 0),
+            "finish_reason": finish,
+        }
+
     def _accumulate(self, message: Any) -> None:
         """累计一次 LLM 调用的次数与 token（无 usage 分片时记 0，不报错）"""
-        meta = getattr(message, "usage_metadata", None) or {}
+        meta = self._meta_from_message(message)
         self.usage["calls"] += 1
-        self.usage["input_tokens"] += int(meta.get("input_tokens") or 0)
-        self.usage["output_tokens"] += int(meta.get("output_tokens") or 0)
+        self.usage["input_tokens"] += meta["input_tokens"]
+        self.usage["output_tokens"] += meta["output_tokens"]
+        self.usage["reasoning_tokens"] += meta["reasoning_tokens"]
 
     def reset_usage(self) -> None:
         """清零记账（评测分批次时用）"""
-        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+        self.usage = {
+            "calls": 0, "input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
+        }
+
+    @staticmethod
+    def _is_invalid_generation(text: str, finish_reason: Any) -> bool:
+        """空正文，或被 max_tokens 截断（finish_reason=length），记为无效生成"""
+        return bool(not (text or "").strip()) or finish_reason == "length"
 
     # ---- 消息组装 ----
     def _payload(
@@ -144,9 +170,50 @@ class RagChain:
         question: str,
         history: Optional[Sequence[Any]] = None,
     ) -> str:
-        msg = self._llm_chain().invoke(self._payload(evidence, question, history))
+        text, _ = self.invoke_with_meta(evidence, question, history)
+        return text
+
+    def invoke_with_meta(
+        self,
+        evidence: str,
+        question: str,
+        history: Optional[Sequence[Any]] = None,
+    ) -> tuple[str, Dict[str, Any]]:
+        """调用链并返回 (正文, 生成元数据)。
+
+        无效生成（空正文 / finish_reason=length）自动重试一次；第二次仍失败记
+        ``invalid_generation_failed``，不把模型侧截断当系统答错。元数据含
+        ``finish_reason / reasoning_tokens / body_len / attempts / generation_flag``，
+        token 为本次尝试累计。
+        """
+        payload = self._payload(evidence, question, history)
+        msg = self._llm_chain().invoke(payload)
         self._accumulate(msg)
-        return self.parser.invoke(msg)
+        text = self.parser.invoke(msg)
+        meta = self._meta_from_message(msg)
+        meta["body_len"] = len((text or "").strip())
+        meta["attempts"] = 1
+        meta["generation_flag"] = "ok"
+
+        if self._is_invalid_generation(text, meta["finish_reason"]):
+            msg2 = self._llm_chain().invoke(payload)
+            self._accumulate(msg2)
+            text2 = self.parser.invoke(msg2)
+            meta2 = self._meta_from_message(msg2)
+            meta2["body_len"] = len((text2 or "").strip())
+            meta["attempts"] = 2
+            # 累计两次尝试的 token / 推理 token
+            for key in ("input_tokens", "output_tokens", "reasoning_tokens"):
+                meta[key] += meta2[key]
+            if self._is_invalid_generation(text2, meta2["finish_reason"]):
+                meta["generation_flag"] = "invalid_generation_failed"
+                text = text2
+            else:
+                meta["generation_flag"] = "invalid_generation_recovered"
+                text = text2
+            meta["finish_reason"] = meta2["finish_reason"]
+            meta["body_len"] = meta2["body_len"]
+        return text, meta
 
     def stream(
         self,

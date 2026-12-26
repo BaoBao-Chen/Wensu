@@ -21,7 +21,7 @@ from app.models.document import (
     IngestTextRequest,
     ReparseResponse,
 )
-from app.services import async_jobs, registry_service
+from app.services import async_jobs, registry_service, section_index
 from app.services.engine_provider import get_rag_engine
 from app.services.summary_service import SummaryService
 from app.utils.logger import logger
@@ -572,7 +572,7 @@ def list_documents(
         page_size=page_size,
         collection=collection,
     )
-    section_counts = registry_service.aggregate_doc_section_counts(engine)
+    section_counts = section_index.get_section_counts(engine)
     for item in result["items"]:
         if item["doc_id"] in section_counts:
             item["chapters"] = section_counts[item["doc_id"]]
@@ -590,7 +590,7 @@ def get_document(
     """
     row = _load_registry_doc(doc_id, engine)
     strategy, parser = _chunk_strategy_and_parser(row, engine)
-    section_counts = registry_service.aggregate_doc_section_counts(engine)
+    section_counts = section_index.get_section_counts(engine)
     chapters = section_counts.get(doc_id, row["chapters"])
     return {
         **row,
@@ -601,17 +601,29 @@ def get_document(
     }
 
 
+def _flatten_tree(nodes: List[dict]) -> List[dict]:
+    """把章节树拍平成节点列表（摘要挂载用）。"""
+    out: List[dict] = []
+    for node in nodes:
+        out.append(node)
+        out.extend(_flatten_tree(node.get("children") or []))
+    return out
+
+
 @router.get("/{doc_id}/chapters")
 def get_document_chapters(
     doc_id: str,
     collection: Optional[str] = Query(None),
     engine: RAGEngine = Depends(get_rag_engine),
 ):
-    """章节结构 + 一句话摘要（has_summary/summary 读摘要缓存）。"""
+    """章节结构 + 一句话摘要（has_summary/summary 读摘要缓存）。
+
+    章节树取自进程内预聚合索引（:mod:`section_index`），读侧不再现场跑父子推断；
+    摘要缓存仍只读 SQLite，不触发 LLM。
+    """
     row = _load_registry_doc(doc_id, engine)
     coll = row.get("collection") or collection
-    metas = _doc_metadatas(engine, doc_id, coll)
-    sections = registry_service.aggregate_sections(metas)
+    tree = section_index.get_tree(doc_id, engine) or []
 
     # 摘要缓存（只读 SQLite，不触发 LLM）
     summaries: dict[str, dict] = {}
@@ -625,11 +637,10 @@ def get_document_chapters(
     except Exception as exc:  # pragma: no cover - 摘要库不可用不阻断章节树
         logger.warning(f"读取章节摘要缓存失败: {exc}")
 
-    for sec in sections:
-        cached = summaries.get(sec["section_id"])
-        sec["has_summary"] = cached is not None
-        sec["summary"] = cached.summary if cached else None
-    tree = registry_service.build_section_tree(sections)
+    for node in _flatten_tree(tree):
+        cached = summaries.get(node["id"])
+        node["has_summary"] = cached is not None
+        node["summary"] = cached.summary if cached else None
     return {"doc_id": doc_id, "items": tree}
 
 
@@ -769,6 +780,14 @@ def delete_document(doc_id: str, engine: RAGEngine = Depends(get_rag_engine)):
 
     # 2) SQLite：注册表行 + 章节摘要缓存
     registry_service.delete_document(doc_id)
+
+    # 2.1) 可比性持久化缓存：清 profile / 质心文件 / 相关 pair / 孤儿质心
+    try:
+        from app.services.comparability_cache import get_cache
+
+        get_cache().delete_doc(doc_id)
+    except Exception as exc:  # pragma: no cover - 缓存清理失败不阻断文档删除
+        logger.warning(f"可比性缓存清理失败 doc_id={doc_id}: {exc}")
 
     # 3) 上传原件（仅 upload_dir；corpus_dir 正式语料不碰）
     filename = row["filename"]
