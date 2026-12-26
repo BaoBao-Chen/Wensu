@@ -247,9 +247,9 @@ export function SourcePanel({ citations, retrieval, activeCite, onCite }: Source
                       <div className="src-num">{c.index}</div>
                       <div className="src-doc">{c.doc_name || '未命名文档'}</div>
                       <div className="src-score">
-                        <span>{c.score.toFixed(2)}</span>
+                        <span>{c.score != null ? c.score.toFixed(2) : '—'}</span>
                         <span className="score-bar">
-                          <i style={{ width: `${Math.min(100, c.score * 100)}%` }} />
+                          <i style={{ width: `${c.score != null ? Math.min(100, Math.max(0, c.score * 100)) : 0}%` }} />
                         </span>
                       </div>
                     </div>

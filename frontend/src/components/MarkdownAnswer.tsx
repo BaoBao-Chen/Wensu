@@ -1,6 +1,7 @@
 import { memo, Children, cloneElement, isValidElement, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { safeHref } from '@/lib/chatPlanFixes'
 
 /**
  * 答案渲染：react-markdown + remark-gfm。
@@ -85,6 +86,17 @@ function MarkdownAnswer({ content, activeCite, onCite, live }: MarkdownAnswerPro
     table: ({ children }: { children?: ReactNode }) => <table className="tbl">{children}</table>,
     th: ({ children }: { children?: ReactNode }) => <th>{walk(children, activeCite, onCite)}</th>,
     td: ({ children }: { children?: ReactNode }) => <Cell>{children}</Cell>,
+    // M-039：链接协议白名单；危险协议（javascript:/data:/vbscript: 等）渲染为纯文本 span，
+    // 不挂可执行 href；全程不使用 dangerouslySetInnerHTML。
+    a: ({ href, children }: { href?: string; children?: ReactNode }) => {
+      const safe = safeHref(href)
+      if (!safe) return <span>{children}</span>
+      return (
+        <a href={safe} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      )
+    },
   }
 
   return (

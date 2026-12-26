@@ -42,7 +42,7 @@ function EvidenceCards({ citations, activeCite, onSelect }: EvidenceCardsProps) 
               </div>
               <div className="ev-meta">
                 <span>{c.doc_name || '未命名文档'}</span>
-                <span>相关度 {c.score.toFixed(2)}</span>
+                <span>相关度 {c.score != null ? c.score.toFixed(2) : '—'}</span>
                 {pageLabel(c) ? <span>{pageLabel(c)}</span> : null}
               </div>
             </div>

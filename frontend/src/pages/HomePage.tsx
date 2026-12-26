@@ -52,7 +52,7 @@ const QUICK = [
     key: 'history',
     icon: <Clock size={18} />,
     title: '问答历史',
-    desc: '检索、置顶、批量导出，格式兼容 DeepSeek',
+    desc: '检索、置顶、批量导出为 JSON / Markdown / PDF 归档',
     go: (navigate: ReturnType<typeof useNavigate>) => navigate('/history'),
   },
 ]
@@ -278,6 +278,7 @@ export function HomePage() {
             <button
               type="button"
               className={`cmp-tool ${deep ? 'on' : ''}`}
+              aria-pressed={deep}
               onClick={() => setDeep((v) => !v)}
               title="深度检索：扩大召回 top_k、保留更多重排候选，适合跨文档综合类问题"
             >
@@ -291,6 +292,7 @@ export function HomePage() {
             <button
               type="button"
               className={`cmp-tool ${forceCite ? 'on' : ''}`}
+              aria-pressed={forceCite}
               onClick={() => setForceCite((v) => !v)}
               title="强制溯源：答案仅由文档片段生成并逐句标注出处；关闭后不强制逐句角标校验"
             >
