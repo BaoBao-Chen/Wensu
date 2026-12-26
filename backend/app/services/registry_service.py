@@ -68,6 +68,11 @@ def _suffix_type(filename: str) -> str:
     return suf.lstrip(".")
 
 
+def _like_escape(value: str) -> str:
+    """转义 LIKE 通配符（% / _ / 反斜杠），配合 SQL 中的 ``ESCAPE '\\'`` 使用。"""
+    return str(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def upsert_document(
     *,
     doc_id: str,
@@ -185,8 +190,10 @@ def list_documents(
         where.append("status = ?")
         params.append(status)
     if query:
-        like = f"%{query}%"
-        name_clause = "(doc_name LIKE ? OR filename LIKE ?)"
+        like = f"%{_like_escape(query)}%"
+        name_clause = (
+            "(doc_name LIKE ? ESCAPE '\\' OR filename LIKE ? ESCAPE '\\')"
+        )
         params.extend([like, like])
         if section_doc_ids:
             placeholders = ",".join("?" for _ in section_doc_ids)

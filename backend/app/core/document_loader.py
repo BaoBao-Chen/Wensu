@@ -574,6 +574,10 @@ class DocumentLoader:
 
         self.last_pdf_meta = {"page_count": page_count}
 
+        # 0 页（/Kids [] / Count 0）或结构损坏：不是扫描件，走失败隔离，不能误判 needs_ocr
+        if page_count <= 0:
+            raise ValueError("PDF 无有效页面（0 页）或文件已损坏，无法解析")
+
         # 扫描件判定：全文几乎无字符层 → 走离线 OCR 产物（若已落盘），否则标记 needs_ocr
         if total_chars <= SCANNED_CHAR_THRESHOLD:
             ocr_result = self._load_ocr_blocks(path)

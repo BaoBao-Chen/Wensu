@@ -12,6 +12,7 @@ embedding → indexed``（失败 ``failed``；纯图扫描件 ``needs_ocr``）�
 """
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import threading
 import uuid
@@ -33,8 +34,34 @@ TERMINAL_STATUS = {
     STATUS_CANCELLED,
 }
 
+# 单文档解析 / 嵌入阶段超时（秒）；测试可 monkeypatch 此常量调小
+PARSE_TIMEOUT_SECONDS = 60.0
+EMBED_TIMEOUT_SECONDS = 60.0
+
+# 解析 / 嵌入阶段共用的守护线程池：卡死阶段由 future 超时收敛，不永久占用后台线程
+_INGEST_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="ingest-worker"
+)
+
 _lock = threading.RLock()
 _jobs: Dict[str, Dict[str, Any]] = {}
+
+
+def _friendly_error(exc: BaseException) -> str:
+    """把异常收敛为非空、可读的中文原因；加密 / 损坏 PDF 给明确提示。"""
+    msg = str(exc).strip()
+    kind = type(exc).__name__
+    blob = f"{kind} {msg}".lower()
+    encrypted_hit = any(
+        k in blob for k in ("password", "encrypted", "decrypt", "incorrect_password")
+    )
+    if not msg:
+        if encrypted_hit:
+            return "PDF 已加密，需要密码才能读取"
+        return f"{kind}：PDF 已加密或文件损坏，无法解析"
+    if encrypted_hit:
+        return "PDF 已加密，需要密码才能读取"
+    return msg
 
 
 def _now() -> str:
@@ -118,6 +145,11 @@ def request_cancel(job_id: str) -> bool:
 def is_cancelled(job_id: str) -> bool:
     job = snapshot(job_id)
     return bool(job and job.get("cancel_requested"))
+
+
+def _is_terminal(job_id: str) -> bool:
+    job = snapshot(job_id)
+    return bool(job and job["status"] in TERMINAL_STATUS)
 
 
 def _check_cancel(job_id: str) -> bool:
@@ -206,6 +238,8 @@ def execute_ingest(
 
     ``file_path`` 与 ``text`` 二选一：文件走 loader，纯文本走递归切片器。
     阶段帧只在真实阶段边界下发；进度为阶段检查点（不使用定时器伪造百分比）。
+    解析 / 嵌入阶段走线程池 future 超时保护，卡死阶段超时后收敛为 failed，
+    迟到的执行结果不允许把已终态的任务覆盖回 indexed。
     """
     job = snapshot(job_id)
     if job is None:
@@ -214,26 +248,61 @@ def execute_ingest(
     doc_id = job["doc_id"]
     extra_meta = dict(job.get("metadata") or {})
 
+    def _record_failed(message: str) -> None:
+        try:
+            registry_service.upsert_document(
+                doc_id=doc_id,
+                filename=job["filename"],
+                doc_name=job["filename"],
+                size_bytes=job["size_bytes"],
+                chapters=0,
+                chunks=0,
+                status=registry_service.STATUS_FAILED,
+                stage="index",
+                progress=0,
+                collection=collection,
+                error=message,
+            )
+        except Exception:  # pragma: no cover - 注册表不可用不阻断错误帧
+            logger.warning("失败任务注册表写入忽略")
+        _set_state(job_id, status=registry_service.STATUS_FAILED, error=message)
+        emit(job_id, "error", {"message": message})
+
     try:
-        # 1) 解析（parsing）
+        # 1) 解析（parsing），future 超时保护
         if _check_cancel(job_id):
             return
         _stage(job_id, registry_service.STATUS_PARSING, "parsing", 10, "正在解析文档")
+        doc: Any = None
         if file_path is not None:
-            doc = engine.loader.load(file_path)
+            try:
+                parse_future = _INGEST_EXECUTOR.submit(engine.loader.load, file_path)
+                doc = parse_future.result(timeout=PARSE_TIMEOUT_SECONDS)
+            except concurrent.futures.TimeoutError:
+                message = "文件解析超时，请稍后重试"
+                logger.warning(f"文档解析超时 job={job_id} doc_id={doc_id}")
+                _record_failed(message)
+                return
             text_body = doc.content
             doc_source = doc.source
         else:
             text_body = text or ""
             doc_source = source
-            doc = None
 
-        if _check_cancel(job_id):
+        if _check_cancel(job_id) or _is_terminal(job_id):
             return
         needs_ocr = bool(
             doc is not None and doc.metadata.get("needs_ocr") == "true"
         )
         source_hash = _source_hash_of(text_body)
+
+        # 覆盖前先跨 collection 按 doc_id 清掉该文档历史片段，避免同名重传旧正文残留
+        try:
+            for name in engine.vector_store.list_collections():
+                engine.vector_store.delete_by_doc_id(name, doc_id)
+        except Exception as exc:  # pragma: no cover - 清理失败不阻断入库
+            logger.warning(f"清理旧片段失败 doc_id={doc_id}: {exc}")
+
         if needs_ocr:
             # 纯图扫描件：无文本层且无离线 OCR 产物，先标 needs_ocr，不在此判空报错
             registry_service.upsert_document(
@@ -257,17 +326,17 @@ def execute_ingest(
         if not text_body.strip():
             raise ValueError("文档内容为空")
 
-        if _check_cancel(job_id):
+        if _check_cancel(job_id) or _is_terminal(job_id):
             return
 
         # 2) 清洗（cleaning）：解析器已完成页眉页脚/目录/噪声清洗，这里进入结构化前检查
         _stage(job_id, registry_service.STATUS_CLEANING, "cleaning", 25, "正在清洗正文")
-        if _check_cancel(job_id):
+        if _check_cancel(job_id) or _is_terminal(job_id):
             return
 
         # 3) 切块（chunking）
         _stage(job_id, registry_service.STATUS_CHUNKING, "chunking", 50, "正在切片")
-        if _check_cancel(job_id):
+        if _check_cancel(job_id) or _is_terminal(job_id):
             return
         extra = dict(extra_meta)
         extra["source_hash"] = source_hash
@@ -289,14 +358,27 @@ def execute_ingest(
             raise ValueError("文档内容为空或切片失败")
         chapters = len({str(c.metadata.get("section_id") or "") for c in chunks if c.metadata.get("section_id")})
 
-        # 4) 嵌入（embedding）
+        # 4) 嵌入（embedding），future 超时保护
         _stage(job_id, registry_service.STATUS_EMBEDDING, "embedding", 75, "正在生成向量")
-        if _check_cancel(job_id):
+        if _check_cancel(job_id) or _is_terminal(job_id):
             return
-        embeddings = engine.embedder.embed([c.text for c in chunks])
+        try:
+            emb_future = _INGEST_EXECUTOR.submit(
+                engine.embedder.embed, [c.text for c in chunks]
+            )
+            embeddings = emb_future.result(timeout=EMBED_TIMEOUT_SECONDS)
+        except concurrent.futures.TimeoutError:
+            message = "向量生成超时，请稍后重试"
+            logger.warning(f"嵌入超时 job={job_id} doc_id={doc_id}")
+            _record_failed(message)
+            return
         n = engine.vector_store.upsert(collection, chunks, embeddings)
         # 入库写 Chroma 完成后显式清元数据缓存（向量库层也会清，这里双保险）
         registry_service.invalidate_metadata_cache()
+
+        # 终态守卫：迟到的执行结果不得覆盖已收敛的 failed / cancelled
+        if _is_terminal(job_id):
+            return
 
         # 5) 入库完成：注册表落 indexed
         registry_service.upsert_document(
@@ -332,22 +414,5 @@ def execute_ingest(
         logger.info(f"异步入库完成 job={job_id} doc_id={doc_id}: {n} chunks / {chapters} 章节")
     except Exception as exc:  # noqa: BLE001 - 任务失败落 failed 并推 error 帧
         logger.exception(f"异步入库失败 job={job_id}")
-        message = str(exc)
-        try:
-            registry_service.upsert_document(
-                doc_id=doc_id,
-                filename=job["filename"],
-                doc_name=job["filename"],
-                size_bytes=job["size_bytes"],
-                chapters=0,
-                chunks=0,
-                status=registry_service.STATUS_FAILED,
-                stage="index",
-                progress=0,
-                collection=collection,
-                error=message,
-            )
-        except Exception:  # pragma: no cover - 注册表不可用不阻断错误帧
-            logger.warning("失败任务注册表写入忽略")
-        _set_state(job_id, status=registry_service.STATUS_FAILED, error=message)
-        emit(job_id, "error", {"message": message})
+        message = _friendly_error(exc)
+        _record_failed(message)

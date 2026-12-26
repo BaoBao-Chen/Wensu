@@ -22,6 +22,7 @@ class IngestResultModel(BaseModel):
     collection: str
     success: bool
     error: Optional[str] = None
+    doc_id: Optional[str] = None
 
 
 class AsyncTaskItem(BaseModel):
@@ -59,7 +60,7 @@ class CollectionListResponse(BaseModel):
 class DocumentPatchRequest(BaseModel):
     """L-18 重命名 / L-17 分类：PATCH /api/documents/{doc_id}"""
 
-    title: Optional[str] = Field(None, description="展示名（非空，≤100 字）")
+    title: Optional[str] = Field(None, description="展示名（非空，≤80 字）")
     category: Optional[DocCategory] = Field(
         None, description="primary=主文档 / compare=对比对象 / reference=参考文献"
     )

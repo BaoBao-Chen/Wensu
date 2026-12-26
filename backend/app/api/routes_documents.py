@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import shutil
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -47,14 +49,28 @@ _MEDIA_BY_SUFFIX = {
     ".md": "text/markdown; charset=utf-8",
     ".markdown": "text/markdown; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
-    ".html": "text/html; charset=utf-8",
-    ".htm": "text/html; charset=utf-8",
+    ".html": "text/plain; charset=utf-8",
+    ".htm": "text/plain; charset=utf-8",
+}
+
+# 可执行 / 主动内容：原件绝不能以 text/html 内联回传，一律强制下载并给安全 MIME
+_ACTIVE_SUFFIXES = {".html", ".htm", ".svg", ".xml", ".xhtml", ".xht", ".js"}
+_SAFE_MIME_BY_SUFFIX = {
+    ".html": "text/plain; charset=utf-8",
+    ".htm": "text/plain; charset=utf-8",
+    ".svg": "application/octet-stream",
+    ".xml": "application/octet-stream",
+    ".xhtml": "application/octet-stream",
+    ".xht": "application/octet-stream",
+    ".js": "application/octet-stream",
 }
 
 
 def _media_type_for(filename: str, file_type: Optional[str] = None) -> str:
-    """按扩展名（优先）与注册表 file_type（回退）推断媒体类型"""
+    """按扩展名（优先）与注册表 file_type（回退）推断媒体类型；主动内容给安全 MIME。"""
     suffix = Path(filename or "").suffix.lower()
+    if suffix in _ACTIVE_SUFFIXES:
+        return _SAFE_MIME_BY_SUFFIX.get(suffix, "application/octet-stream")
     if suffix in _MEDIA_BY_SUFFIX:
         return _MEDIA_BY_SUFFIX[suffix]
     ft = (file_type or "").lower().lstrip(".")
@@ -63,18 +79,45 @@ def _media_type_for(filename: str, file_type: Optional[str] = None) -> str:
     return "application/octet-stream"
 
 
+def _is_active_file(filename: str) -> bool:
+    return Path(filename or "").suffix.lower() in _ACTIVE_SUFFIXES
+
+
+# Windows / 跨平台文件名非法字符（含 C0 控制字符）→ 落盘前替换为下划线
+_INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Windows 保留设备名（去扩展名后比较，不区分大小写）
+_RESERVED_DEVICE_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+_MAX_NAME_LEN = 120
+
+
 def safe_upload_name(raw_name: Optional[str]) -> str:
-    """把上传文件名收敛成"纯文件名"，挡住路径穿越
+    """把上传文件名收敛成合法落盘文件名，挡住路径穿越与非法字符。
 
     浏览器/客户端可以把 ``filename`` 塞成 ``..\\..\\evil.txt``、
     ``/etc/passwd`` 或 ``C:\\Windows\\x.txt``。这里只取最后一段，
-    去掉盘符、分隔符与 ``..``，并拒绝空名与非常规扩展名。
+    去掉盘符、分隔符、``..``，替换 Windows 非法字符与控制字符，去掉首尾
+    点与空格，拦截保留设备名，并对超长名截断保留扩展名。
     调用方仍需再校验一次最终路径是否落在 upload_dir 内（双重保险）。
     """
     name = (raw_name or "").replace("\\", "/").split("/")[-1]
-    name = name.replace("..", "_").strip().strip(".").strip()
+    name = _INVALID_NAME_CHARS.sub("_", name)
+    name = name.strip().strip(".").strip()
     if not name:
         raise HTTPException(status_code=400, detail="文件名不合法")
+
+    stem = Path(name).stem.upper()
+    if stem in _RESERVED_DEVICE_NAMES:
+        name = "_" + name
+
+    if len(name) > _MAX_NAME_LEN:
+        ext = Path(name).suffix.lower()
+        keep = max(1, _MAX_NAME_LEN - len(ext))
+        name = Path(name).stem[:keep] + ext
+
     if Path(name).suffix.lower() not in ALLOWED_SUFFIXES:
         raise HTTPException(
             status_code=400,
@@ -87,6 +130,48 @@ def _fallback_doc_id(source: str, filename: str) -> str:
     """注册表主键兜底：源路径哈希（与引擎 ``_resolve_doc_id`` 同口径）"""
     base = source or filename or ""
     return hashlib.md5(base.encode("utf-8")).hexdigest()[:12]
+
+
+def _normalize_upload_error(message: Optional[str]) -> str:
+    """入库失败文案归一：空消息给中文兜底；命中加密关键词给明确提示。"""
+    msg = (message or "").strip()
+    blob = msg.lower()
+    if any(k in blob for k in ("password", "encrypted", "decrypt", "incorrect_password")):
+        return "PDF 已加密，需要密码才能读取"
+    return msg or "文档解析失败，请稍后重试"
+
+
+def _safe_unlink(path: Path) -> None:
+    """清理本次刚写的临时 / 孤儿文件；失败只记日志，不阻断主流程。"""
+    try:
+        if path.is_file():
+            path.unlink()
+    except Exception as exc:  # pragma: no cover
+        logger.warning(f"清理临时文件失败 {path}: {exc}")
+
+
+def _mask_source(value: str) -> str:
+    """把服务器绝对路径收敛为文件名；非路径原样返回。"""
+    if not value:
+        return value
+    return Path(value).name or value
+
+
+def _public_job_snapshot(job: Dict[str, Any]) -> Dict[str, Any]:
+    """对外任务快照副本：``source`` 只保留文件名，不透传服务器绝对路径；内部存储结构不动。"""
+    out = dict(job)
+    out["source"] = _mask_source(str(out.get("source") or ""))
+    events: List[Dict[str, Any]] = []
+    for ev in out.get("events") or []:
+        ev_copy = dict(ev)
+        data = ev_copy.get("data")
+        if isinstance(data, dict) and isinstance(data.get("source"), str):
+            data_copy = dict(data)
+            data_copy["source"] = _mask_source(data_copy["source"])
+            ev_copy["data"] = data_copy
+        events.append(ev_copy)
+    out["events"] = events
+    return out
 
 
 def _record_registry(
@@ -165,86 +250,100 @@ async def upload_files(
     """
     settings = get_settings()
     upload_dir = settings.upload_path
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    coll = collection or settings.default_collection
 
     results: List[IngestResultModel] = []
     for f in files:
-        # 大小检查
-        contents = await f.read()
-        size_mb = len(contents) / (1024 * 1024)
-        if size_mb > settings.max_upload_size_mb:
-            results.append(
-                IngestResultModel(
-                    filename=f.filename or "unknown",
-                    source=str(f.filename),
-                    num_chunks=0,
-                    collection=collection or settings.default_collection,
-                    success=False,
-                    error=f"文件超过 {settings.max_upload_size_mb}MB 限制",
-                )
-            )
-            continue
-
-        # 保存到本地（文件名先收敛，再校验落点是否在 upload_dir 内）
+        raw_name = f.filename or "unknown"
+        # 文件名收敛（先校验再落盘）
         try:
             safe_name = safe_upload_name(f.filename)
         except HTTPException as exc:
             results.append(
                 IngestResultModel(
-                    filename=f.filename or "unknown",
-                    source=str(f.filename),
+                    filename=raw_name,
+                    source=raw_name,
                     num_chunks=0,
-                    collection=collection or settings.default_collection,
+                    collection=coll,
                     success=False,
                     error=str(exc.detail),
                 )
             )
             continue
+
         target_path = (upload_dir / safe_name).resolve()
         upload_root = Path(upload_dir).resolve()
         if upload_root not in target_path.parents and target_path.parent != upload_root:
             results.append(
                 IngestResultModel(
                     filename=safe_name,
-                    source=str(f.filename),
+                    source=safe_name,
                     num_chunks=0,
-                    collection=collection or settings.default_collection,
+                    collection=coll,
                     success=False,
                     error="文件路径不合法",
                 )
             )
             continue
+
+        # 分块流式写入，边写边累计字节；超限即中止并清理临时文件（不全量读进内存）
+        size_bytes = 0
+        save_error: Optional[str] = None
         try:
-            target_path.write_bytes(contents)
-        except Exception as exc:
-            logger.exception(f"保存文件失败: {f.filename}")
+            with open(target_path, "wb") as out:
+                while True:
+                    chunk = await f.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size_bytes += len(chunk)
+                    if size_bytes > max_bytes:
+                        save_error = f"文件超过 {settings.max_upload_size_mb}MB 限制"
+                        break
+                    out.write(chunk)
+        except Exception as exc:  # noqa: BLE001 - 落盘异常收敛为友好中文提示
+            logger.exception(f"保存文件失败: {raw_name}")
+            save_error = "文件保存失败，请稍后重试"
+        if save_error:
+            _safe_unlink(target_path)
             results.append(
                 IngestResultModel(
-                    filename=f.filename or "unknown",
-                    source=str(target_path),
+                    filename=safe_name,
+                    source=safe_name,
                     num_chunks=0,
-                    collection=collection or settings.default_collection,
+                    collection=coll,
                     success=False,
-                    error=f"保存失败: {exc}",
+                    error=save_error,
                 )
             )
             continue
 
         # 入库
         ingest_result = engine.ingest_file(target_path, collection=collection)
+        doc_id = getattr(ingest_result, "doc_id", None) or _fallback_doc_id(
+            ingest_result.source, safe_name
+        )
         _record_registry(
             ingest_result,
             filename=safe_name,
-            size_bytes=len(contents),
+            size_bytes=size_bytes,
             collection=collection,
         )
+
+        # 解析失败且未产生有效向量：清理本次刚写的孤儿文件，不留游离不可见文件
+        if not ingest_result.success and ingest_result.num_chunks == 0:
+            _safe_unlink(target_path)
+
+        err = _normalize_upload_error(ingest_result.error)
         results.append(
             IngestResultModel(
-                filename=ingest_result.filename,
-                source=ingest_result.source,
+                filename=ingest_result.filename or safe_name,
+                source=safe_name,  # 对外只回传文件名，不暴露服务器绝对路径
                 num_chunks=ingest_result.num_chunks,
-                collection=ingest_result.collection,
+                collection=ingest_result.collection or coll,
                 success=ingest_result.success,
-                error=ingest_result.error,
+                error=err,
+                doc_id=doc_id,
             )
         )
     return results
@@ -319,23 +418,12 @@ async def upload_files_async(
     """
     settings = get_settings()
     upload_dir = settings.upload_path
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
     coll = collection or settings.default_collection
     tasks: List[dict] = []
 
     for f in files:
-        contents = await f.read()
-        size_mb = len(contents) / (1024 * 1024)
-        if size_mb > settings.max_upload_size_mb:
-            tasks.append(
-                {
-                    "job_id": "",
-                    "doc_id": "",
-                    "filename": f.filename or "unknown",
-                    "status": "failed",
-                    "error": f"文件超过 {settings.max_upload_size_mb}MB 限制",
-                }
-            )
-            continue
+        raw_name = f.filename or "unknown"
         try:
             safe_name = safe_upload_name(f.filename)
         except HTTPException as exc:
@@ -343,7 +431,7 @@ async def upload_files_async(
                 {
                     "job_id": "",
                     "doc_id": "",
-                    "filename": f.filename or "unknown",
+                    "filename": raw_name,
                     "status": "failed",
                     "error": str(exc.detail),
                 }
@@ -356,12 +444,28 @@ async def upload_files_async(
                 {"job_id": "", "doc_id": "", "filename": safe_name, "status": "failed", "error": "文件路径不合法"}
             )
             continue
+
+        # 分块流式写入，边写边累计字节；超限 / 落盘失败即清理临时文件
+        size_bytes = 0
+        save_error: Optional[str] = None
         try:
-            target.write_bytes(contents)
-        except Exception as exc:
-            logger.exception(f"保存文件失败: {f.filename}")
+            with open(target, "wb") as out:
+                while True:
+                    chunk = await f.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size_bytes += len(chunk)
+                    if size_bytes > max_bytes:
+                        save_error = f"文件超过 {settings.max_upload_size_mb}MB 限制"
+                        break
+                    out.write(chunk)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(f"保存文件失败: {raw_name}")
+            save_error = "文件保存失败，请稍后重试"
+        if save_error:
+            _safe_unlink(target)
             tasks.append(
-                {"job_id": "", "doc_id": "", "filename": safe_name, "status": "failed", "error": f"保存失败: {exc}"}
+                {"job_id": "", "doc_id": "", "filename": safe_name, "status": "failed", "error": save_error}
             )
             continue
 
@@ -372,7 +476,7 @@ async def upload_files_async(
             filename=safe_name,
             collection=coll,
             source=source,
-            size_bytes=len(contents),
+            size_bytes=size_bytes,
         )
 
         def _run(_job_id: str, _target: Path, _source: str) -> None:
@@ -405,7 +509,7 @@ def get_async_job(job_id: str):
     job = async_jobs.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"任务不存在: {job_id}")
-    return job
+    return _public_job_snapshot(job)
 
 
 @router.get("/jobs/{job_id}/stream")
@@ -437,9 +541,12 @@ async def stream_async_job(job_id: str, request: Request):
                 if "event" not in ev:
                     # 状态快照（非 SSE 帧）不对外下发
                     continue
+                data = ev.get("data")
+                if isinstance(data, dict) and isinstance(data.get("source"), str):
+                    data = {**data, "source": _mask_source(data["source"])}
                 yield {
                     "event": ev["event"],
-                    "data": json.dumps(ev["data"], ensure_ascii=False),
+                    "data": json.dumps(data, ensure_ascii=False),
                 }
             if job["status"] in async_jobs.TERMINAL_STATUS:
                 return
@@ -553,11 +660,16 @@ def cancel_job(job_id: str):
     return {"job_id": job_id, "status": "cancelling"}
 
 
+# 重建索引进程内互斥锁：同一时刻只允许一个重建任务在跑
+_rebuild_lock = threading.Lock()
+
+
 @router.post("/rebuild-index")
 def rebuild_index(engine: RAGEngine = Depends(get_rag_engine)):
     """重建索引：扫描 uploads 目录与注册表比对，未变文档跳过，缺失/变化的重新入库。
 
     返回任务句柄；进度通过 ``GET /jobs/{job_id}/stream`` 推送（stage/progress/done）。
+    已有重建在跑时，新请求直接 409，不并发启动多个后台线程。
     """
     settings = get_settings()
     scan_dirs = [settings.upload_path, settings.corpus_path]
@@ -566,6 +678,9 @@ def rebuild_index(engine: RAGEngine = Depends(get_rag_engine)):
         if d.is_dir():
             files.extend(p for p in d.glob("*") if p.is_file() and not p.name.startswith("."))
     total = len(files)
+
+    if not _rebuild_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="正在重建索引，请稍后再试")
 
     job = async_jobs.create_job(
         doc_id="",
@@ -576,45 +691,48 @@ def rebuild_index(engine: RAGEngine = Depends(get_rag_engine)):
     )
 
     def _run() -> None:
-        added = skipped = failed = 0
-        # 注册表文件名 → 行，用于跳过已入库且未变的文档（按文件名比对，避免 doc_id 哈希口径漂移）
-        existing_by_name: Dict[str, Dict[str, Any]] = {}
-        for row in registry_service.list_documents(page_size=100)["items"]:
-            existing_by_name[row["filename"]] = row
-        async_jobs.emit(job["job_id"], "stage", {"stage": "rebuild", "progress": 5,
-                                                 "message": f"开始重建索引，共 {total} 个文件"})
-        for idx, target in enumerate(files, 1):
-            if async_jobs.is_cancelled(job["job_id"]):
-                async_jobs.emit(job["job_id"], "cancelled", {"message": "重建索引已被取消"})
-                return
-            existing = existing_by_name.get(target.name)
-            if existing and existing["status"] == registry_service.STATUS_INDEXED:
-                skipped += 1
+        try:
+            added = skipped = failed = 0
+            # 注册表文件名 → 行，用于跳过已入库且未变的文档（按文件名比对，避免 doc_id 哈希口径漂移）
+            existing_by_name: Dict[str, Dict[str, Any]] = {}
+            for row in registry_service.list_documents(page_size=100)["items"]:
+                existing_by_name[row["filename"]] = row
+            async_jobs.emit(job["job_id"], "stage", {"stage": "rebuild", "progress": 5,
+                                                     "message": f"开始重建索引，共 {total} 个文件"})
+            for idx, target in enumerate(files, 1):
+                if async_jobs.is_cancelled(job["job_id"]):
+                    async_jobs.emit(job["job_id"], "cancelled", {"message": "重建索引已被取消"})
+                    return
+                existing = existing_by_name.get(target.name)
+                if existing and existing["status"] == registry_service.STATUS_INDEXED:
+                    skipped += 1
+                    async_jobs.emit(job["job_id"], "progress", {
+                        "stage": "rebuild", "progress": int(idx / max(1, total) * 100),
+                        "message": f"跳过未变文档 {target.name}", "index": idx, "total": total,
+                    })
+                    continue
+                try:
+                    result = engine.ingest_file(target, collection=settings.default_collection)
+                    _record_registry(result, filename=target.name,
+                                     size_bytes=target.stat().st_size, collection=None)
+                    if result.success:
+                        added += 1
+                    else:
+                        failed += 1
+                except Exception as exc:  # 单篇失败不阻断整轮重建
+                    logger.warning(f"重建索引入库失败 {target.name}: {exc}")
+                    failed += 1
                 async_jobs.emit(job["job_id"], "progress", {
                     "stage": "rebuild", "progress": int(idx / max(1, total) * 100),
-                    "message": f"跳过未变文档 {target.name}", "index": idx, "total": total,
+                    "message": f"已处理 {target.name}", "index": idx, "total": total,
                 })
-                continue
-            try:
-                result = engine.ingest_file(target, collection=settings.default_collection)
-                _record_registry(result, filename=target.name,
-                                 size_bytes=target.stat().st_size, collection=None)
-                if result.success:
-                    added += 1
-                else:
-                    failed += 1
-            except Exception as exc:  # 单篇失败不阻断整轮重建
-                logger.warning(f"重建索引入库失败 {target.name}: {exc}")
-                failed += 1
-            async_jobs.emit(job["job_id"], "progress", {
-                "stage": "rebuild", "progress": int(idx / max(1, total) * 100),
-                "message": f"已处理 {target.name}", "index": idx, "total": total,
-            })
-        registry_service.invalidate_metadata_cache()
-        result = {"documents": total, "added": added, "skipped": skipped, "failed": failed}
-        async_jobs._set_state(job["job_id"], status=registry_service.STATUS_INDEXED,
-                              stage="index", progress=100, result=result)
-        async_jobs.emit(job["job_id"], "done", result)
+            registry_service.invalidate_metadata_cache()
+            result = {"documents": total, "added": added, "skipped": skipped, "failed": failed}
+            async_jobs._set_state(job["job_id"], status=registry_service.STATUS_INDEXED,
+                                  stage="index", progress=100, result=result)
+            async_jobs.emit(job["job_id"], "done", result)
+        finally:
+            _rebuild_lock.release()
 
     async_jobs.start_thread(_run)
     return {"job_id": job["job_id"], "status": job["status"], "documents": total}
@@ -737,6 +855,15 @@ def get_document(
     }
 
 
+_TITLE_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_TITLE_MAX_LEN = 80
+
+
+def _clean_doc_title(title: str) -> str:
+    """标题：把换行 / 制表 / C0 控制字符收敛为单空格并 strip；不做 HTML 实体转义。"""
+    return _TITLE_CONTROL_RE.sub(" ", title).strip()
+
+
 @router.patch("/{doc_id}")
 def patch_document(
     doc_id: str,
@@ -747,11 +874,11 @@ def patch_document(
     registry_service.backfill_from_vector_store(engine)
     title: Optional[str] = None
     if payload.title is not None:
-        title = payload.title.strip()
+        title = _clean_doc_title(payload.title)
         if not title:
             raise HTTPException(status_code=400, detail="文档名不能为空")
-        if len(title) > 100:
-            raise HTTPException(status_code=400, detail="文档名不能超过 100 字")
+        if len(title) > _TITLE_MAX_LEN:
+            raise HTTPException(status_code=400, detail=f"文档名不能超过 {_TITLE_MAX_LEN} 字")
     # 未传 category 时保留原值；显式传 null 才清空（哨兵区分「未传」与「清空」）
     if "category" not in payload.model_fields_set:
         category: Any = registry_service._UNSET
@@ -840,8 +967,12 @@ def get_document_file(
         raise HTTPException(status_code=404, detail="原始文件不存在")
 
     filename_star = urllib.parse.quote(row["filename"], safe="")
+    # 可执行 / 主动内容（html/htm/svg/xml/...）强制下载，绝不内联回传；其余安全类型保持 inline 预览
+    active = _is_active_file(target.name)
+    disposition_kind = "attachment" if active else "inline"
     base_headers = {
-        "Content-Disposition": f"inline; filename*=UTF-8''{filename_star}",
+        "Content-Disposition": f"{disposition_kind}; filename*=UTF-8''{filename_star}",
+        "X-Content-Type-Options": "nosniff",
     }
 
     # Range 分片（PDF 阅读器按需取片）；无 Range 则整文件返回
@@ -882,7 +1013,7 @@ def get_document_file(
         target,
         media_type=_media_type_for(target.name, row["file_type"]),
         headers=base_headers,
-        content_disposition_type="inline",
+        content_disposition_type=disposition_kind,
     )
 
 
