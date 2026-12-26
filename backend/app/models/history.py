@@ -18,3 +18,14 @@ class ConversationPatchRequest(BaseModel):
 
     title: Optional[str] = Field(default=None, description="新标题")
     pinned: Optional[bool] = Field(default=None, description="是否置顶")
+
+
+class BatchConversationsRequest(BaseModel):
+    """批量操作会话请求体（Y-06）
+
+    - ``action``：``delete`` 删除 / ``pin`` 置顶 / ``unpin`` 取消置顶；
+    - ``ids``：目标会话 id 列表；不存在的 id 容错跳过，不计入 affected。
+    """
+
+    action: str = Field(..., description="delete | pin | unpin")
+    ids: list[str] = Field(default_factory=list, description="会话 id 列表")

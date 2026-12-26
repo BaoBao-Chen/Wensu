@@ -9,7 +9,11 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from app.models.history import ConversationCreateRequest, ConversationPatchRequest
+from app.models.history import (
+    BatchConversationsRequest,
+    ConversationCreateRequest,
+    ConversationPatchRequest,
+)
 from app.services import history_service
 from app.services.history_service import ConversationNotFound
 
@@ -37,11 +41,32 @@ def list_conversations(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1),
     collection: str | None = Query(None, description="按知识库过滤"),
+    from_: str | None = Query(None, alias="from", description="updated_at 下界（UTC ISO8601）"),
+    to_: str | None = Query(None, alias="to", description="updated_at 上界（UTC ISO8601）"),
+    doc_id: str | None = Query(None, description="仅保留引用过该文档的会话"),
 ):
-    """会话列表：置顶优先，其次最近更新在前"""
+    """会话列表：置顶优先，其次最近更新在前；支持关键词 / 时间区间 / 文档筛选叠加"""
     return history_service.list_conversations(
-        query=query, page=page, page_size=page_size, collection=collection
+        query=query,
+        page=page,
+        page_size=page_size,
+        collection=collection,
+        from_=from_,
+        to_=to_,
+        doc_id=doc_id,
     )
+
+
+@router.post("/batch")
+def batch_conversations(payload: BatchConversationsRequest):
+    """批量操作会话：``delete`` 删除 / ``pin`` 置顶 / ``unpin`` 取消置顶。
+
+    不存在的 id 容错跳过，返回实际生效条数；未知 action 返回 400。
+    """
+    try:
+        return history_service.batch_conversations(action=payload.action, ids=payload.ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/{conversation_id}")

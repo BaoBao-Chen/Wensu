@@ -55,6 +55,7 @@ def _normalize_citations(citations: Any) -> list[dict]:
 def _conv_row_to_dict(row: Any) -> dict:
     data = {
         "id": row["id"],
+        "conversation_id": row["id"],
         "title": row["title"],
         "collection": row["collection"],
         "user_id": row["user_id"],
@@ -105,6 +106,43 @@ def _safe_filename(title: str, ext: str) -> str:
     if not base:
         base = "conversation"
     return f"{base}.{ext}"
+
+
+def _parse_citations(raw: Optional[str]) -> list[dict]:
+    """反序列化 messages.citations_json；坏 JSON 兜底为空列表。"""
+    if not raw:
+        return []
+    try:
+        arr = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return arr if isinstance(arr, list) else []
+
+
+def _parse_meta(raw: Optional[str]) -> Optional[dict]:
+    """反序列化 messages.retrieval_meta_json；坏 JSON 兜底 None。"""
+    if not raw:
+        return None
+    try:
+        obj = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _like_escape(value: str) -> str:
+    """转义 LIKE 通配符（% / _ / 反斜杠），配合 ESCAPE '\\' 使用。"""
+    return str(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is_refused(verification: Optional[dict], no_context: bool) -> bool:
+    """判定一条 assistant 消息是否为无依据拒答。"""
+    if no_context:
+        return True
+    if not verification:
+        return False
+    refused_by = verification.get("refused_by")
+    return bool(refused_by) and str(refused_by).strip().lower() not in ("", "none")
 
 
 # --------------------------------------------------------------------------- #
@@ -243,13 +281,20 @@ def list_conversations(
     page: int = 1,
     page_size: int = 20,
     collection: Optional[str] = None,
+    from_: Optional[str] = None,
+    to_: Optional[str] = None,
+    doc_id: Optional[str] = None,
 ) -> dict:
     """会话列表。
 
     - ``query`` 同时模糊匹配会话标题与消息正文（LIKE，大小写不敏感）；
+    - ``from_`` / ``to_`` 按 ``updated_at`` 闭区间过滤（UTC ISO8601 字符串）；
+    - ``doc_id``：仅保留引用过指定文档的会话（``citations_json`` 按 doc_id 匹配，
+      参数化 + LIKE 通配符转义，不存在 SQL 注入面）；
     - 排序：置顶优先（pinned DESC），其次最近更新在前（updated_at DESC）；
-    - ``page_size`` 默认 ``settings.history_page_size``，上限
-      ``settings.history_max_page_size``。
+    - 列表项补 ``message_count`` / ``first_question`` / ``citation_count`` /
+      ``doc_names`` / ``badges``：当前页消息一次性拉取后在内存聚合，避免 N+1；
+      过滤条件只作用于 ``conversations`` 表，聚合不影响排序与 total 计数。
     """
     settings = get_settings()
     page = max(1, int(page or 1))
@@ -263,13 +308,26 @@ def list_conversations(
         where.append("collection = ?")
         params.append(collection)
     if query:
-        like = f"%{query}%"
+        like = f"%{_like_escape(query)}%"
         where.append(
             "(title LIKE ? OR EXISTS ("
             "SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id "
             "AND m.content LIKE ?))"
         )
         params.extend([like, like])
+    if from_:
+        where.append("updated_at >= ?")
+        params.append(from_)
+    if to_:
+        where.append("updated_at <= ?")
+        params.append(to_)
+    if doc_id:
+        doc_like = f"%{_like_escape(doc_id)}%"
+        where.append(
+            "EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id "
+            "AND m.citations_json LIKE ? ESCAPE '\\')"
+        )
+        params.append(doc_like)
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
     with session() as conn:
@@ -281,12 +339,97 @@ def list_conversations(
             "ORDER BY pinned DESC, updated_at DESC LIMIT ? OFFSET ?",
             params + [page_size, (page - 1) * page_size],
         ).fetchall()
+
+        # 当前页会话的消息一次性拉取（按 turn_index 升序），内存聚合，避免逐会话查库
+        row_ids = [r["id"] for r in rows]
+        messages_by_id: dict[str, list[dict]] = {cid: [] for cid in row_ids}
+        if row_ids:
+            placeholders = ",".join("?" for _ in row_ids)
+            mrows = conn.execute(
+                f"SELECT * FROM messages WHERE conversation_id IN ({placeholders}) "
+                "ORDER BY turn_index ASC",
+                row_ids,
+            ).fetchall()
+            for m in mrows:
+                messages_by_id.setdefault(m["conversation_id"], []).append(
+                    _message_row_to_dict(m)
+                )
+
+        # 有对比记录的问题集合：首问与任一对比问题一致时打「已对比」徽标
+        cmp_questions: set[str] = set()
+        cmp_rows = conn.execute(
+            "SELECT DISTINCT question FROM comparisons "
+            "WHERE question IS NOT NULL AND question <> ''"
+        ).fetchall()
+        for c in cmp_rows:
+            q = (c["question"] or "").strip()
+            if q:
+                cmp_questions.add(q)
+
+    items = [
+        _summarize_conversation(r, messages_by_id.get(r["id"], []), cmp_questions)
+        for r in rows
+    ]
     return {
-        "items": [_conv_row_to_dict(r) for r in rows],
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
     }
+
+
+def _summarize_conversation(
+    row: Any, messages: list[dict], cmp_questions: set[str]
+) -> dict:
+    """把会话行 + 消息列表聚合成列表项（消息数 / 首问 / 引用数 / 文档名 / 徽标）。"""
+    summary = _conv_row_to_dict(row)
+    summary["conversation_id"] = row["id"]
+
+    message_count = len(messages)
+    first_question: Optional[str] = None
+    citation_count = 0
+    doc_names: list[str] = []
+    seen_docs: set[str] = set()
+    unsupported_total = 0
+    refused = False
+
+    for msg in messages:
+        if msg["role"] == "user" and first_question is None:
+            first_question = (msg["content"] or "").strip() or None
+        citations = msg["citations"]
+        citation_count += len(citations)
+        for c in citations:
+            name = (c.get("doc_name") or "").strip()
+            if name and name not in seen_docs:
+                seen_docs.add(name)
+                doc_names.append(name)
+        meta = msg.get("retrieval")
+        verification = None
+        if isinstance(meta, dict):
+            verification = meta.get("verification")
+        if isinstance(verification, dict):
+            claims = verification.get("unsupported_claims") or []
+            unsupported_total += len(claims)
+        if _is_refused(verification, bool(msg.get("no_context"))):
+            refused = True
+
+    # 文档名去重后最多展示 3 个
+    doc_names = doc_names[:3]
+
+    badges: list[str] = []
+    if unsupported_total > 0:
+        badges.append(f"{unsupported_total} 处无依据")
+    if refused:
+        badges.append("已拒答")
+    if first_question and first_question in cmp_questions:
+        badges.append("已对比")
+
+    summary["message_count"] = message_count
+    summary["first_question"] = first_question or summary.get("title") or "未命名会话"
+    summary["citation_count"] = citation_count
+    summary["doc_names"] = doc_names
+    summary["badges"] = badges
+    return summary
 
 
 def get_conversation(conversation_id: str, with_messages: bool = True) -> Optional[dict]:
@@ -348,6 +491,51 @@ def delete_conversation(conversation_id: str) -> bool:
             "DELETE FROM conversations WHERE id = ?", (conversation_id,)
         )
         return cur.rowcount > 0
+
+
+BATCH_ACTIONS = {"delete", "pin", "unpin"}
+
+
+def batch_conversations(action: str, ids: list[str]) -> dict:
+    """批量置顶 / 取消置顶 / 删除会话（Y-06）。
+
+    - ``action``：``delete`` / ``pin`` / ``unpin``，其它值抛 :class:`ValueError`；
+    - 不存在的 id 容错跳过，不计入 ``affected``，不抛 500；
+    - 去重后逐条执行；删除连带删除消息（外键 CASCADE）。
+
+    Returns:
+        ``{"action": action, "affected": affected, "ids": 规范化后的 id 列表}``
+    """
+    action = (action or "").strip()
+    if action not in BATCH_ACTIONS:
+        raise ValueError(f"不支持的批量操作: {action}")
+
+    clean_ids = list(
+        dict.fromkeys(str(x).strip() for x in (ids or []) if str(x).strip())
+    )
+    now = utc_now()
+    affected = 0
+
+    with session() as conn:
+        for cid in clean_ids:
+            if action == "delete":
+                cur = conn.execute(
+                    "DELETE FROM conversations WHERE id = ?", (cid,)
+                )
+            elif action == "pin":
+                cur = conn.execute(
+                    "UPDATE conversations SET pinned = 1, updated_at = ? WHERE id = ?",
+                    (now, cid),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE conversations SET pinned = 0, updated_at = ? WHERE id = ?",
+                    (now, cid),
+                )
+            if cur.rowcount > 0:
+                affected += 1
+
+    return {"action": action, "affected": affected, "ids": clean_ids}
 
 
 # --------------------------------------------------------------------------- #

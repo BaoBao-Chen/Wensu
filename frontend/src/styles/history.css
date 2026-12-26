@@ -1,0 +1,264 @@
+/* ================= 问答历史（Y-01 ~ Y-09） ================= */
+
+.history-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 3px;
+}
+
+.toolbar-right {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.count-total {
+  font-size: 11px;
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
+/* —— 行 —— */
+
+.hrow {
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+
+.hrow:hover {
+  border-color: var(--jade-soft);
+  box-shadow: var(--sh-1);
+}
+
+.hrow:focus-visible {
+  outline: 2px solid rgba(33, 90, 89, 0.35);
+  outline-offset: 2px;
+}
+
+.hrow.sel {
+  border-color: rgba(33, 90, 89, 0.45);
+  background: var(--jade-05);
+}
+
+.hrow-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hrow-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.hrow-meta {
+  align-items: center;
+}
+
+.dchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 260px;
+  font-size: 10.8px;
+  color: var(--ink-3);
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.dchip svg {
+  flex: 0 0 auto;
+  color: var(--ink-4);
+}
+
+.meta-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-4);
+}
+
+.meta-counts .dot {
+  color: var(--line-2);
+}
+
+/* 行内操作：hover 浮现；批量模式下让位给 checkbox（行内按钮不渲染） */
+.hrow-act {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.hrow:hover .hrow-act,
+.hrow:focus-within .hrow-act {
+  opacity: 1;
+}
+
+.hrow-act .icon-btn.del:hover {
+  background: rgba(183, 80, 58, 0.1);
+  color: var(--red);
+}
+
+/* 行内复选框 */
+.hrow .cbx {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border: 1.5px solid var(--line-2);
+  border-radius: 5px;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.hrow .cbx.on {
+  background: var(--jade);
+  border-color: var(--jade);
+}
+
+/* 重命名输入框 */
+.rename-input {
+  height: 26px;
+  width: 220px;
+  border: 1px solid var(--jade-soft);
+  border-radius: 7px;
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--ink);
+  background: #fff;
+  outline: none;
+}
+
+/* —— 批量操作条按钮 —— */
+
+.selbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 12px;
+  transition: 0.15s;
+}
+
+.selbar-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.selbar-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.selbar-btn.armed {
+  background: var(--red);
+  border-color: var(--red);
+}
+
+/* —— 按文档筛选弹层 —— */
+
+.doc-popover {
+  width: 300px;
+  max-height: 320px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--sh-3);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 40;
+}
+
+.doc-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--ink-4);
+  text-transform: uppercase;
+  padding: 0 2px;
+}
+
+.doc-popover-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--jade);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.doc-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.doc-popover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.2px;
+  color: var(--ink-2);
+  text-align: left;
+  transition: 0.15s;
+}
+
+.doc-popover-item:hover {
+  background: var(--paper-2);
+}
+
+.doc-popover-item.on {
+  background: var(--jade-05);
+  color: var(--jade);
+}
+
+.doc-popover-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-popover-empty {
+  padding: 16px 10px;
+  font-size: 11.5px;
+  color: var(--ink-4);
+  text-align: center;
+}
+
+.hist-loading {
+  padding: 28px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink-4);
+}
