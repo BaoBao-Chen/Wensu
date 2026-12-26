@@ -1,17 +1,18 @@
 """对话问答接口"""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
 
 from app.config import get_settings
 from app.core.llm_client import ChatMessage
-from app.core.rag_engine import RAGEngine
+from app.core.rag_engine import LLMGenerationError, RAGEngine
 from app.db import session, utc_now
 from app.models.chat import ChatRequest, ChatResponse, CitationModel, FeedbackRequest
 from app.services import history_service
@@ -22,6 +23,12 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 # 需要按 JSON 序列化的事件（其余事件是纯文本增量）
 _JSON_EVENTS = {"citations", "retrieval", "verification", "conversation", "steps", "message"}
+
+# 带进 LLM 的历史上下文最大消息条数（超出取最近若干轮）
+_HISTORY_MAX_MESSAGES = 12
+
+# 上游生成失败时对外的脱敏文案；原始异常只进日志，不进答案 / reason / 落库
+_PUBLIC_GENERATION_ERROR = "回答生成失败，请稍后重试"
 
 # steps 事件固定的 7 个步骤 id（前端只按 id 绑定图标与顺序）
 _STEP_IDS = ["intent", "recall", "section", "rerank", "crosscheck", "conflict", "compose"]
@@ -150,6 +157,61 @@ def _to_chat_messages(history) -> list[ChatMessage]:
     return [ChatMessage(m.role, m.content) for m in history]
 
 
+def _history_from_db(conversation_id: Optional[str]) -> list[ChatMessage]:
+    """按服务端会话 DB 重建历史上下文；客户端传入的 history 不予采信。
+
+    已有会话的历史轮次以 SQLite 为准（防伪造历史注入上下文）；读取失败 /
+    会话不存在时按空上下文处理，不阻断问答主流程。
+    """
+    if not conversation_id:
+        return []
+    try:
+        conv = history_service.get_conversation(conversation_id, with_messages=True)
+    except Exception as exc:  # pragma: no cover - 历史不可用不阻断问答
+        logger.warning(f"读取会话历史失败，按空上下文处理: {exc}")
+        return []
+    if not conv:
+        return []
+    messages: list[ChatMessage] = []
+    for m in (conv.get("messages") or [])[-_HISTORY_MAX_MESSAGES:]:
+        role = m.get("role")
+        if role not in ("user", "assistant", "system"):
+            continue
+        content = (m.get("content") or "").strip()
+        if content:
+            messages.append(ChatMessage(role, m["content"]))
+    return messages
+
+
+def _validate_doc_ids(doc_ids: Optional[List[str]]) -> List[str]:
+    """校验限定检索的 doc_id 真实存在；幽灵 id 返回 400 并在 detail 中列出。
+
+    不存在的文档不静默收窄检索范围；去重后保持原顺序。
+    """
+    if not doc_ids:
+        return []
+    ids = list(
+        dict.fromkeys(str(d).strip() for d in doc_ids if str(d).strip())
+    )
+    if not ids:
+        return []
+    existing: set[str] = set()
+    with session() as conn:
+        placeholders = ",".join("?" for _ in ids)
+        rows = conn.execute(
+            f"SELECT doc_id FROM documents WHERE doc_id IN ({placeholders})",
+            ids,
+        ).fetchall()
+        existing = {row["doc_id"] for row in rows}
+    invalid = [d for d in ids if d not in existing]
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "存在不存在的文档 ID", "invalid_doc_ids": invalid},
+        )
+    return ids
+
+
 def _serialize(event: dict) -> dict:
     """把引擎事件转成 SSE 帧：结构化事件走 JSON，delta/error 走纯文本"""
     kind = event["type"]
@@ -186,9 +248,10 @@ def _resolve_conversation_id(
     便于在"没产出任何内容"时回收空会话。
 
     解析顺序：
-    1. 传了 ``conversation_id`` → 校验存在性后直接使用；
-    2. ``new_conversation=True``（前端 /chat/new 首问）→ **直接新建**，跳过复用与去重
-       （Q-01：新对话不得并进上一条会话）；
+    1. ``new_conversation=True``（前端 /chat/new 首问）→ **直接新建**，即使同时带了
+       ``conversation_id`` 也忽略该旧会话（显式新建意图优先，Q-01：新对话不得并进
+       上一条会话）；
+    2. 传了 ``conversation_id`` → 校验存在性后直接使用；
     3. 未传 → 同一 ``session_key`` 在复用窗口内取最近会话（同一 collection）；
     4. 仍未命中 → 同一客户端重复问同一句、或窗口内已有"同一句的单轮会话"，
        直接复用那条会话（避免侧栏并排出两条同名会话）；
@@ -197,12 +260,6 @@ def _resolve_conversation_id(
     任何异常返回 ``(None, False)``，不影响问答主流程。
     """
     try:
-        if payload.conversation_id:
-            conv = history_service.get_conversation(
-                payload.conversation_id, with_messages=False
-            )
-            if conv:
-                return conv["id"], False
         settings = get_settings()
         session_key = _build_session_key(request, payload, collection)
         if payload.new_conversation:
@@ -210,6 +267,12 @@ def _resolve_conversation_id(
             return history_service.create_conversation(
                 title=title, collection=collection, session_key=session_key
             )["id"], True
+        if payload.conversation_id:
+            conv = history_service.get_conversation(
+                payload.conversation_id, with_messages=False
+            )
+            if conv:
+                return conv["id"], False
         reused = history_service.find_recent_conversation(
             session_key,
             collection=collection,
@@ -316,23 +379,36 @@ def chat(
         )
     settings = get_settings()
     collection = payload.collection or settings.default_collection
-    history = _to_chat_messages(payload.history)
+    doc_ids = _validate_doc_ids(payload.doc_ids)
     conversation_id, created = _resolve_conversation_id(payload, collection, request)
+    # 历史以服务端 DB 为准；客户端传入的 history 不采信（防伪造历史注入上下文）
+    history = _history_from_db(conversation_id)
+    question = payload.question.strip()
 
     started = time.perf_counter()
-    result = engine.query(
-        question=payload.question,
-        collection=collection,
-        history=history,
-        doc_ids=payload.doc_ids,
-        deep=payload.deep,
-        force_cite=payload.force_cite,
-    )
+    try:
+        result = engine.query(
+            question=question,
+            collection=collection,
+            history=history,
+            doc_ids=doc_ids,
+            deep=payload.deep,
+            force_cite=payload.force_cite,
+        )
+    except LLMGenerationError as exc:
+        logger.warning(f"非流式问答生成失败: {exc}")
+        # 失败整轮不落库：不写 user 行，也不把报错文案/空答案写成 assistant 行
+        _discard_empty_conversation(conversation_id, created)
+        raise HTTPException(status_code=502, detail=_PUBLIC_GENERATION_ERROR)
     latency_ms = int((time.perf_counter() - started) * 1000)
+
+    if not result.answer.strip():
+        _discard_empty_conversation(conversation_id, created)
+        raise HTTPException(status_code=502, detail=_PUBLIC_GENERATION_ERROR)
 
     _persist_turn(
         conversation_id=conversation_id,
-        question=payload.question,
+        question=question,
         answer=result.answer,
         collection=collection,
         citations=result.citations,
@@ -396,8 +472,11 @@ async def chat_stream(
     """
     settings = get_settings()
     collection = payload.collection or settings.default_collection
-    history = _to_chat_messages(payload.history)
+    doc_ids = _validate_doc_ids(payload.doc_ids)
     conversation_id, created = _resolve_conversation_id(payload, collection, request)
+    # 历史以服务端 DB 为准；客户端传入的 history 不采信（防伪造历史注入上下文）
+    history = _history_from_db(conversation_id)
+    question = payload.question.strip()
 
     async def event_generator() -> AsyncIterator[dict]:
         started = time.perf_counter()
@@ -408,18 +487,25 @@ async def chat_stream(
         verification: Any = None
         step_timings: Any = None
         no_context = False
+        failed = False
+        got_done = False
         aborted = False
+        assistant_msg: Optional[dict] = None
 
         yield _serialize({"type": "conversation", "data": {"conversation_id": conversation_id}})
         try:
             async for event in engine.aquery_stream(
-                question=payload.question,
+                question=question,
                 collection=collection,
                 history=history,
-                doc_ids=payload.doc_ids,
+                doc_ids=doc_ids,
                 deep=payload.deep,
                 force_cite=payload.force_cite,
             ):
+                # 周期性探测客户端断开：断开即停止拉取，走空会话回收
+                if await request.is_disconnected():
+                    aborted = True
+                    break
                 kind = event.get("type")
                 data = event.get("data")
                 if kind == "citations":
@@ -456,33 +542,50 @@ async def chat_stream(
                     yield _serialize(event)
                 elif kind == "done":
                     # 引擎自带的 done 不透传；由路由层落库后再统一发 message + done
+                    got_done = True
                     continue
+                elif kind == "error":
+                    # 上游错误帧：原始异常串只进日志，对外发脱敏 error 帧；
+                    # 本轮按失败处理，不把半截 / 空答案当正常完成落库
+                    failed = True
+                    logger.warning(f"流式问答上游错误: {data}")
+                    yield {"event": "error", "data": _PUBLIC_GENERATION_ERROR}
                 else:
                     yield _serialize(event)
+        except asyncio.CancelledError:
+            # 客户端断开 / 流被取消：回收本轮新建的空会话，再向上抛出取消。
+            # 清理走同步 sqlite 短事务，不在取消路径上再次 await，避免清理被二次取消。
+            _discard_empty_conversation(conversation_id, created)
+            raise
+        except GeneratorExit:
+            _discard_empty_conversation(conversation_id, created)
+            raise
         except Exception as exc:
             logger.exception("stream 异常")
-            aborted = True
-            yield {"event": "error", "data": str(exc)}
-
-        answer = "".join(answer_parts)
-        assistant_msg: Optional[dict] = None
-        if answer.strip() or citations:
-            assistant_msg = _persist_turn(
-                conversation_id=conversation_id,
-                question=payload.question,
-                answer=answer,
-                collection=collection,
-                citations=citations,
-                retrieval=retrieval,
-                verification=verification,
-                no_context=no_context,
-                latency_ms=int((time.perf_counter() - started) * 1000),
-                first_token_ms=first_token_ms,
-                replace_message_id=payload.replace_message_id,
-            )
-        else:
-            # 异常中断 / 客户端提前断开：不写历史，并回收本轮新建的空会话
-            _discard_empty_conversation(conversation_id, created)
+            failed = True
+            yield {"event": "error", "data": _PUBLIC_GENERATION_ERROR}
+        finally:
+            answer = "".join(answer_parts)
+            # 只有"收到正常 done 帧 + 答案非空 + 未失败"才落正常一轮；
+            # 断流 / 错误帧 / 空回复 / 客户端断开均不写 assistant 正常行。
+            success = (not failed) and got_done and bool(answer.strip())
+            if success:
+                assistant_msg = _persist_turn(
+                    conversation_id=conversation_id,
+                    question=question,
+                    answer=answer,
+                    collection=collection,
+                    citations=citations,
+                    retrieval=retrieval,
+                    verification=verification,
+                    no_context=no_context,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    first_token_ms=first_token_ms,
+                    replace_message_id=payload.replace_message_id,
+                )
+            else:
+                # 异常中断 / 断流 / 空答案 / 客户端提前断开：不写历史，并回收空会话
+                _discard_empty_conversation(conversation_id, created)
 
         # 落库后的 assistant 消息 id（C-05 反馈闭环用）；在 done 之前下发
         if assistant_msg is not None:
@@ -493,7 +596,7 @@ async def chat_stream(
                     "turn_index": assistant_msg.get("turn_index"),
                 },
             })
-        if not aborted:
+        if not aborted and not failed:
             yield {"event": "done", "data": None}
 
     return EventSourceResponse(event_generator())

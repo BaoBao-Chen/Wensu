@@ -1,9 +1,20 @@
 """对话相关 Pydantic 模型"""
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+# C0 控制字符（保留 \t \n \r）；NUL 字节会在 SQLite C 层截断正文，必须剔除
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def sanitize_text(value: Optional[str]) -> str:
+    """剔除 NUL 与其他危险 C0 控制字符（保留 \\t \\n \\r）；None 视为空串。"""
+    if value is None:
+        return ""
+    return _CONTROL_CHAR_RE.sub("", str(value))
 
 
 class ChatMessageModel(BaseModel):
@@ -13,6 +24,15 @@ class ChatMessageModel(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000, description="用户问题")
+
+    @field_validator("question")
+    @classmethod
+    def _reject_blank_question(cls, value: str) -> str:
+        """剔除控制字符后，纯空白（空格 / Tab / 换行 / 全角空格 / 混合）判空 422。"""
+        cleaned = sanitize_text(value)
+        if not cleaned.strip():
+            raise ValueError("问题不能为空")
+        return cleaned
     collection: Optional[str] = Field(None, description="知识库名,留空使用默认")
     history: Optional[List[ChatMessageModel]] = Field(
         default=None, description="对话历史 (可选)"

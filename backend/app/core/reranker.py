@@ -24,6 +24,23 @@ class RerankError(RuntimeError):
     """重排调用失败（超时 / 非 200 / 结构异常 / 鉴权失败）"""
 
 
+# 连接类故障对外使用的脱敏文案：requests 异常串里带 host/port/URL，
+# 绝不进 reason / 落库；原始异常只写日志。
+_PUBLIC_CONNECTION_ERROR = "重排序服务连接超时或暂不可用，已降级为关键词检索"
+
+
+def _is_connection_error(exc: BaseException) -> bool:
+    """判断是否为 requests / 网络层连接类异常（超时 / 拒连 / DNS / 代理等）。"""
+    try:
+        import requests.exceptions as req_exc
+
+        return isinstance(
+            exc, (req_exc.RequestException, TimeoutError, OSError, ConnectionError)
+        )
+    except Exception:  # pragma: no cover - requests 缺失时退化为按类型名判断
+        return isinstance(exc, (TimeoutError, OSError, ConnectionError))
+
+
 @dataclass
 class RerankOutcome:
     """一次重排的结果
@@ -234,6 +251,9 @@ class SiliconFlowReranker(BaseReranker):
             except Exception as exc:  # 含 requests 超时 / RerankError
                 last_error = exc
                 logger.warning(f"重排第 {attempt + 1} 次失败: {exc}")
+        if last_error is not None and _is_connection_error(last_error):
+            # 连接类异常串带 host/port/URL：对外只给脱敏文案，原始细节已进日志
+            raise RerankError(_PUBLIC_CONNECTION_ERROR)
         raise RerankError(str(last_error) if last_error else "重排失败")
 
     @staticmethod

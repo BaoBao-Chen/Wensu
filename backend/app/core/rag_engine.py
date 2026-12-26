@@ -39,6 +39,14 @@ from app.utils.doc_label import doc_name_from_metadata
 from app.utils.logger import logger
 
 
+class LLMGenerationError(RuntimeError):
+    """上游 LLM 调用失败 / 返回非法内容 / 空答案。
+
+    由路由层映射为 HTTP 502 或 SSE 明确 error 帧；异常细节只进日志，
+    绝不把报错文案当正常答案落库。
+    """
+
+
 @dataclass
 class IngestResult:
     """文档入库结果"""
@@ -482,13 +490,10 @@ class RAGEngine:
             answer_text = self.llm_client.chat(messages)
         except Exception as exc:
             logger.exception("LLM 调用失败")
-            return RAGAnswer(
-                question=question,
-                answer=f"⚠️ LLM 调用失败: {exc}",
-                citations=citations,
-                no_context=not retrieved,
-                refused_by=classify_refusal(not retrieved, ""),
-            )
+            raise LLMGenerationError("回答生成失败，请稍后重试") from exc
+
+        if not (answer_text or "").strip():
+            raise LLMGenerationError("上游未返回有效答案")
 
         return RAGAnswer(
             question=question,
@@ -913,13 +918,7 @@ class RAGEngine:
             raw, gen_meta = self._chain.invoke_with_meta(context, question, history)  # type: ignore[union-attr]
         except Exception as exc:
             logger.exception("LangChain 调用失败")
-            return RAGAnswer(
-                question=question,
-                answer=f"⚠️ LLM 调用失败: {exc}",
-                citations=citations,
-                no_context=False,
-                retrieval=outcome.metric(),
-            )
+            raise LLMGenerationError("回答生成失败，请稍后重试") from exc
 
         verification = self._verify(raw, outcome.chunks, citations)
         claim_result = self._run_claim_verify(
@@ -955,13 +954,7 @@ class RAGEngine:
                         raw, gen_meta = self._chain.invoke_with_meta(context, question, history)  # type: ignore[union-attr]
                     except Exception as exc:
                         logger.exception("P7 救援重试失败")
-                        return RAGAnswer(
-                            question=question,
-                            answer=f"⚠️ LLM 调用失败: {exc}",
-                            citations=citations,
-                            no_context=False,
-                            retrieval=outcome.metric(),
-                        )
+                        raise LLMGenerationError("回答生成失败，请稍后重试") from exc
                     verification = self._verify(raw, outcome.chunks, citations)
                     claim_result = self._run_claim_verify(
                         question, verification.answer, outcome.chunks,
@@ -981,6 +974,8 @@ class RAGEngine:
             # 模型已文本拒答时保留其原话；否则换成支撑闸可读话术
             metric["notes"].append("support_gate_refusal")
             answer_text = self.SUPPORT_REFUSAL_TEXT
+        if not (answer_text or "").strip():
+            raise LLMGenerationError("上游未返回有效答案")
         refused_by = classify_refusal(
             False, verification.answer, support_refused,
             entity_attr_refused=False,

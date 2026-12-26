@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from typing import Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -15,23 +16,36 @@ from app.models.history import (
     ConversationPatchRequest,
 )
 from app.services import history_service
-from app.services.history_service import ConversationNotFound
+from app.services.history_service import ConversationNotFound, InvalidTitleError
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
 # 会话标题长度上限（字符数）；与前端输入框保持一致
-MAX_TITLE_LENGTH = 80
+MAX_TITLE_LENGTH = history_service.MAX_TITLE_LENGTH
 
 
 def _raise_not_found() -> None:
     raise HTTPException(status_code=404, detail="会话不存在")
 
 
+def _validate_title(title: Optional[str]) -> str:
+    """创建 / 改名共用同一套标题校验：空白 / 超长返回 400。"""
+    try:
+        return history_service.normalize_title(title)
+    except InvalidTitleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @router.post("", status_code=201)
 def create_conversation(payload: ConversationCreateRequest):
-    """新建会话（body: {"title": null, "collection": "thesis_bge_m3"}）"""
+    """新建会话（body: {"title": null, "collection": "thesis_bge_m3"}）
+
+    显式传标题时与 PATCH 改名走同一套校验：纯空白 / 超长（>80 字）返回 400；
+    标题不做 HTML 转义，字面内容由前端渲染侧转义。
+    """
+    title = _validate_title(payload.title) if payload.title is not None else None
     return history_service.create_conversation(
-        title=payload.title, collection=payload.collection
+        title=title, collection=payload.collection
     )
 
 
@@ -88,14 +102,7 @@ def patch_conversation(
     - 会话不存在返回 404。
     """
     if payload.title is not None:
-        new_title = payload.title.strip()
-        if not new_title:
-            raise HTTPException(status_code=400, detail="标题不能为空")
-        if len(new_title) > MAX_TITLE_LENGTH:
-            raise HTTPException(
-                status_code=400,
-                detail=f"标题长度不能超过 {MAX_TITLE_LENGTH} 字（当前 {len(new_title)} 字）",
-            )
+        new_title = _validate_title(payload.title)
         conv = history_service.rename_conversation(conversation_id, new_title)
     else:
         conv = history_service.get_conversation(conversation_id)

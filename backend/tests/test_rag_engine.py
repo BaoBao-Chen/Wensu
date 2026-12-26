@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.core.chunker import RecursiveTextChunker
 from app.core.document_loader import DocumentLoader
 from app.core.llm_client import ChatMessage
 from app.core.prompt_manager import PromptManager
-from app.core.rag_engine import RAGEngine
+from app.core.rag_engine import LLMGenerationError, RAGEngine
 from app.core.retriever import Retriever
 from app.core.vector_store import ChromaVectorStore
 
@@ -92,12 +94,13 @@ class TestRAGEngineQuery:
         assert types[-1] == "done"
 
     def test_query_handles_llm_exception(self, temp_chroma_path, fake_embedder, sample_text):
+        # M-015 修复后契约：LLM 异常抛出 LLMGenerationError，绝不把报错文案当答案返回/落库
         mock_llm = MagicMock()
         mock_llm.chat.side_effect = RuntimeError("API down")
         engine = _make_engine(temp_chroma_path, fake_embedder, mock_llm)
         engine.ingest_text(sample_text, source="x", collection="test_kb")
-        result = engine.query("测试", collection="test_kb")
-        assert "失败" in result.answer or "API down" in result.answer or "⚠" in result.answer
+        with pytest.raises(LLMGenerationError):
+            engine.query("测试", collection="test_kb")
 
     def test_query_with_history(self, temp_chroma_path, fake_embedder, sample_text):
         mock_llm = MagicMock()

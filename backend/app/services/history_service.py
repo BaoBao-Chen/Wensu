@@ -22,15 +22,39 @@ from typing import Any, Optional
 
 from app.config import get_settings
 from app.db import new_id, session, utc_now
+from app.models.chat import sanitize_text
 
 VALID_FORMATS = {"md", "docx", "json"}
 
 # 文件名非法字符（Windows / 通用）
 _UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|\s]+')
 
+# 会话标题长度上限（字符数）；与 PATCH 改名入口、前端输入框保持一致
+MAX_TITLE_LENGTH = 80
+
 
 class ConversationNotFound(Exception):
     """会话不存在（服务层抛出；路由层映射为 404）"""
+
+
+class InvalidTitleError(ValueError):
+    """会话标题非法（空白 / 超长）；路由层映射为 400"""
+
+
+def normalize_title(title: Optional[str]) -> str:
+    """清洗并校验标题：去空白与换行控制符、上限 80 字。
+
+    不做 HTML 转义——``<script>`` 这类字面标题由前端渲染侧转义，原样保存。
+    校验失败抛 :class:`InvalidTitleError`。
+    """
+    text = re.sub(r"\s+", " ", sanitize_text(title or "").strip())
+    if not text:
+        raise InvalidTitleError("标题不能为空")
+    if len(text) > MAX_TITLE_LENGTH:
+        raise InvalidTitleError(
+            f"标题长度不能超过 {MAX_TITLE_LENGTH} 字（当前 {len(text)} 字）"
+        )
+    return text
 
 
 # --------------------------------------------------------------------------- #
@@ -157,7 +181,8 @@ def create_conversation(
     """新建会话；空标题写"新对话"；``session_key`` 用于"未传 conversation_id 时复用最近会话"。"""
     settings = get_settings()
     collection = collection or settings.default_collection
-    title = (title or "").strip() or "新对话"
+    cleaned = re.sub(r"\s+", " ", sanitize_text(title or "").strip())
+    title = cleaned or "新对话"
     session_key = (session_key or "").strip()
     now = utc_now()
     conv_id = new_id("conv")
@@ -310,9 +335,9 @@ def list_conversations(
     if query:
         like = f"%{_like_escape(query)}%"
         where.append(
-            "(title LIKE ? OR EXISTS ("
+            "(title LIKE ? ESCAPE '\\' OR EXISTS ("
             "SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id "
-            "AND m.content LIKE ?))"
+            "AND m.content LIKE ? ESCAPE '\\'))"
         )
         params.extend([like, like])
     if from_:
@@ -454,8 +479,8 @@ def get_conversation(conversation_id: str, with_messages: bool = True) -> Option
 
 
 def rename_conversation(conversation_id: str, title: str) -> Optional[dict]:
-    """重命名会话；不存在返回 None。"""
-    title = (title or "").strip() or "新对话"
+    """重命名会话；不存在返回 None；标题空白 / 超长抛 :class:`InvalidTitleError`。"""
+    title = normalize_title(title) or "新对话"
     with session() as conn:
         cur = conn.execute(
             "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
@@ -565,6 +590,7 @@ def append_message(
     retrieval_json = (
         json.dumps(retrieval, ensure_ascii=False) if retrieval is not None else None
     )
+    content = sanitize_text(content)
     now = utc_now()
     with session() as conn:
         exists = conn.execute(
@@ -637,6 +663,7 @@ def replace_message(
     retrieval_json = (
         json.dumps(retrieval, ensure_ascii=False) if retrieval is not None else None
     )
+    content = sanitize_text(content)
     now = utc_now()
     with session() as conn:
         row = conn.execute(

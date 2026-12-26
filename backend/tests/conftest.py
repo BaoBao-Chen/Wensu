@@ -43,6 +43,60 @@ def tmp_workdir(tmp_path):
     return tmp_path
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _disable_lifespan_warmup_thread():
+    """测试会话内禁止 lifespan 启动后台可比性预热线程。
+
+    预热线程是守护线程且生命周期跨 TestClient 存活数分钟，会读取其它测试临时切换的
+    APP_DB_PATH 并在后台写可比性缓存，造成大量跨用例污染。这里保留 lifespan 的
+    init_db() 初始化行为，仅不启动后台预热线程；直接调用 warm_up() 的测试不受影响。
+    """
+    from contextlib import asynccontextmanager
+
+    from app import main as app_main
+    from app.db import init_db
+
+    @asynccontextmanager
+    async def _test_lifespan(_app):
+        try:
+            init_db()
+        except Exception:
+            pass
+        yield
+
+    router = app_main.app.router
+    original = router.lifespan_context
+    router.lifespan_context = _test_lifespan
+    try:
+        yield
+    finally:
+        router.lifespan_context = original
+
+
+@pytest.fixture(autouse=True)
+def _clear_settings_cache_between_tests(tmp_path):
+    """隔离 get_settings() lru_cache 与默认落盘目录（uploads / chroma / comparability）。
+
+    未显式 monkeypatch 对应路径的测试统一落到各自的 tmp_path，绝不写入真实 data/ 目录；
+    teardown 中先恢复环境变量再清缓存，保证下一个用例不会读到已删除临时路径。
+    """
+    from pytest import MonkeyPatch
+
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    mp = MonkeyPatch()
+    mp.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    mp.setenv("VECTOR_DB_PATH", str(tmp_path / "chroma_default"))
+    mp.setenv("COMPARABILITY_DIR", str(tmp_path / "comparability"))
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        mp.undo()
+        get_settings.cache_clear()
+
+
 @pytest.fixture(autouse=True)
 def _reset_sse_app_status():
     """每个用例前解绑 sse_starlette 的全局 Event

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -26,6 +27,16 @@ from app.core.reranker import (
 from app.core.section_index import title_overlap_ratio
 from app.core.vector_store import ChromaVectorStore, SearchResult
 from app.utils.logger import logger
+
+# 兜底脱敏：reason 里若混入 host/port/URL/IP（旧异常串），对外替换为占位符
+_HOST_URL_RE = re.compile(
+    r"https?://\S+|host=['\"][^'\"]+['\"]|port=\d+|"
+    r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"
+)
+
+
+def _sanitize_reason(text: Any) -> str:
+    return _HOST_URL_RE.sub("[已脱敏]", str(text or ""))
 
 
 @dataclass
@@ -277,7 +288,7 @@ class ThesisRetriever(BaseRetriever):
             except RerankError as exc:
                 logger.warning(f"语义重排失败，降级为关键词重排: {exc}")
                 outcome.rerank_degraded = True
-                outcome.rerank_reason = f"rerank_error: {exc}"
+                outcome.rerank_reason = f"rerank_error: {_sanitize_reason(exc)}"
                 order = KeywordOverlapReranker(vector_scores).rerank(
                     query, texts
                 ).order
@@ -289,14 +300,13 @@ class ThesisRetriever(BaseRetriever):
             order = KeywordOverlapReranker(vector_scores).rerank(query, texts).order
 
         # 1.5) Q-04 健壮性：语义重排"全部返回 0"视为接口异常（不是"真的都不相关"）。
-        #      此时若向量召回本身有分（>0），改用 0.7*向量 + 0.3*关键词 的基线打分重排，
-        #      避免整批证据被后面的硬门槛一刀切清零 → 正常问题被判成"无依据"而拒答。
+        #      改用 0.7*向量 + 0.3*关键词 的基线打分重排，避免整批证据被后面的
+        #      硬门槛一刀切清零 → 正常问题被判成"无依据"而拒答。
         semantic_all_zero = (
             self.reranker is not None
             and not outcome.rerank_degraded
-            and order
+            and bool(order)
             and max(score for _, score in order) <= 0.0
-            and max(vector_scores, default=0.0) > 0.0
         )
         if semantic_all_zero:
             logger.warning(
@@ -321,24 +331,34 @@ class ThesisRetriever(BaseRetriever):
             return score + self.section_title_boost * overlap
 
         # 3) 硬证据门槛：低于门槛一律丢弃，不再"凑数送 top-3"；门槛可按分支覆盖
+        def _append_chunk(idx: int, score: float) -> None:
+            cand = candidates[idx]
+            kept.append(
+                EvidenceChunk(
+                    index=0,
+                    chunk_id=cand.chunk_id,
+                    text=cand.text,
+                    score=_boosted(cand, score),
+                    vector_score=vector_scores[idx],
+                    metadata=dict(cand.metadata or {}, source=cand.source),
+                )
+            )
+
         kept: List[EvidenceChunk] = []
         for idx, score in order:
             cand = candidates[idx]
             final_score = _boosted(cand, score)
             if final_score < self._gate_for(dict(cand.metadata or {})):
                 continue
-            kept.append(
-                EvidenceChunk(
-                    index=0,
-                    chunk_id=cand.chunk_id,
-                    text=cand.text,
-                    score=final_score,
-                    vector_score=vector_scores[idx],
-                    metadata=dict(cand.metadata or {}, source=cand.source),
-                )
-            )
+            _append_chunk(idx, score)
             if len(kept) >= effective_rerank_top_k:
                 break
+
+        # 全 0 分降级回退关键词序后，若硬门槛仍把候选整体滤空，保留靠前候选，
+        # 避免整批证据被清零导致正常问题被判"无依据"。
+        if semantic_all_zero and not kept:
+            for idx, score in order[:effective_rerank_top_k]:
+                _append_chunk(idx, score)
 
         outcome.evidence_max_score = max((c.score for c in kept), default=0.0)
         outcome.evidence_passed = bool(kept)
