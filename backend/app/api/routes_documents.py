@@ -1,18 +1,27 @@
 """文档管理接口"""
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
+import shutil
 import urllib.parse
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from sse_starlette.sse import EventSourceResponse
 
 from app.config import get_settings
 from app.core.rag_engine import RAGEngine
-from app.models.document import IngestResultModel, IngestTextRequest
-from app.services import registry_service
+from app.models.document import (
+    AsyncUploadResponse,
+    IngestResultModel,
+    IngestTextRequest,
+    ReparseResponse,
+)
+from app.services import async_jobs, registry_service
 from app.services.engine_provider import get_rag_engine
 from app.services.summary_service import SummaryService
 from app.utils.logger import logger
@@ -272,6 +281,151 @@ def ingest_text(
     )
 
 
+@router.post("/upload-async", response_model=AsyncUploadResponse, status_code=202)
+async def upload_files_async(
+    files: List[UploadFile] = File(...),
+    collection: Optional[str] = Form(None),
+    engine: RAGEngine = Depends(get_rag_engine),
+):
+    """异步入库：立刻受理返回 job_id，后台线程跑 解析→清洗→切块→嵌入→入库。
+
+    不引入 Celery/Redis；任务表为进程内注册表（见 ``app.services.async_jobs``），
+    阶段/进度同时写回 SQLite 文档注册表。
+    """
+    settings = get_settings()
+    upload_dir = settings.upload_path
+    coll = collection or settings.default_collection
+    tasks: List[dict] = []
+
+    for f in files:
+        contents = await f.read()
+        size_mb = len(contents) / (1024 * 1024)
+        if size_mb > settings.max_upload_size_mb:
+            tasks.append(
+                {
+                    "job_id": "",
+                    "doc_id": "",
+                    "filename": f.filename or "unknown",
+                    "status": "failed",
+                    "error": f"文件超过 {settings.max_upload_size_mb}MB 限制",
+                }
+            )
+            continue
+        try:
+            safe_name = safe_upload_name(f.filename)
+        except HTTPException as exc:
+            tasks.append(
+                {
+                    "job_id": "",
+                    "doc_id": "",
+                    "filename": f.filename or "unknown",
+                    "status": "failed",
+                    "error": str(exc.detail),
+                }
+            )
+            continue
+        target = (upload_dir / safe_name).resolve()
+        upload_root = Path(upload_dir).resolve()
+        if upload_root not in target.parents and target.parent != upload_root:
+            tasks.append(
+                {"job_id": "", "doc_id": "", "filename": safe_name, "status": "failed", "error": "文件路径不合法"}
+            )
+            continue
+        try:
+            target.write_bytes(contents)
+        except Exception as exc:
+            logger.exception(f"保存文件失败: {f.filename}")
+            tasks.append(
+                {"job_id": "", "doc_id": "", "filename": safe_name, "status": "failed", "error": f"保存失败: {exc}"}
+            )
+            continue
+
+        source = str(target)
+        doc_id = hashlib.md5(source.encode("utf-8")).hexdigest()[:12]
+        job = async_jobs.create_job(
+            doc_id=doc_id,
+            filename=safe_name,
+            collection=coll,
+            source=source,
+            size_bytes=len(contents),
+        )
+
+        def _run(_job_id: str, _target: Path, _source: str) -> None:
+            async_jobs.execute_ingest(
+                engine, _job_id, file_path=_target, text=None, source=_source
+            )
+
+        async_jobs.start_thread(_run, job["job_id"], target, source)
+        tasks.append(
+            {
+                "job_id": job["job_id"],
+                "doc_id": doc_id,
+                "filename": safe_name,
+                "status": job["status"],
+            }
+        )
+
+    first = tasks[0] if tasks else {"job_id": "", "doc_id": "", "status": "failed"}
+    return AsyncUploadResponse(
+        job_id=first["job_id"],
+        doc_id=first["doc_id"],
+        status=first["status"],
+        tasks=tasks,
+    )
+
+
+@router.get("/jobs/{job_id}")
+def get_async_job(job_id: str):
+    """任务状态轮询兜底：返回任务快照（含 events 历史）；不存在 404。"""
+    job = async_jobs.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"任务不存在: {job_id}")
+    return job
+
+
+@router.get("/jobs/{job_id}/stream")
+async def stream_async_job(job_id: str, request: Request):
+    """解析进度 SSE 流（``text/event-stream``，非 WebSocket / 非轮询冒充）。
+
+    事件序列：``stage``（parsing/cleaning/chunking/embedding）→ ``progress``（0–100）
+    → 终态 ``done``（带 doc_id/chunks/chapters/source_hash）或 ``error``（带 message）。
+    订阅时先回放任务历史事件；客户端断开时生成器安全退出，后台任务继续跑完。
+    任务不存在直接 404，不挂住连接。
+    """
+    if async_jobs.get_job(job_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务不存在: {job_id}")
+
+    async def event_generator():
+        emitted = 0
+        while True:
+            job = async_jobs.get_job(job_id)
+            if job is None:
+                yield {
+                    "event": "error",
+                    "data": json.dumps({"message": "任务不存在"}, ensure_ascii=False),
+                }
+                return
+            events = job["events"]
+            while emitted < len(events):
+                ev = events[emitted]
+                emitted += 1
+                if "event" not in ev:
+                    # 状态快照（非 SSE 帧）不对外下发
+                    continue
+                yield {
+                    "event": ev["event"],
+                    "data": json.dumps(ev["data"], ensure_ascii=False),
+                }
+            if job["status"] in async_jobs.TERMINAL_STATUS:
+                return
+            if await request.is_disconnected():
+                logger.info(f"SSE 客户端断开，结束推送: job={job_id}")
+                return
+            await asyncio.sleep(0.1)
+
+    return EventSourceResponse(event_generator())
+
+
 @router.get("/list")
 def list_uploaded_files():
     """列出已上传的文件"""
@@ -365,6 +519,19 @@ def _load_registry_doc(doc_id: str, engine: RAGEngine) -> dict:
     if not row:
         raise HTTPException(status_code=404, detail=f"文档不存在: {doc_id}")
     return row
+
+
+def _locate_original_file(filename: str) -> Optional[Path]:
+    """按文件名在上传目录 / 语料目录定位原件；逐根做路径穿越校验。"""
+    settings = get_settings()
+    roots = [Path(settings.upload_path).resolve(), Path(settings.corpus_path).resolve()]
+    for root in roots:
+        candidate = (root / filename).resolve()
+        if root not in candidate.parents and candidate.parent != root:
+            continue
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _chunk_strategy_and_parser(row: dict, engine: RAGEngine) -> Tuple[str, str]:
@@ -462,7 +629,8 @@ def get_document_chapters(
         cached = summaries.get(sec["section_id"])
         sec["has_summary"] = cached is not None
         sec["summary"] = cached.summary if cached else None
-    return {"doc_id": doc_id, "items": sections}
+    tree = registry_service.build_section_tree(sections)
+    return {"doc_id": doc_id, "items": tree}
 
 
 @router.get("/{doc_id}/file")
@@ -539,6 +707,86 @@ def get_document_file(
         headers=base_headers,
         content_disposition_type="inline",
     )
+
+
+@router.post("/{doc_id}/reparse", response_model=ReparseResponse)
+def reparse_document(
+    doc_id: str,
+    collection: Optional[str] = Query(None),
+    engine: RAGEngine = Depends(get_rag_engine),
+):
+    """重新解析入库：覆盖同 doc_id 的旧 chunk 与章节，更新 source_hash。
+
+    后台任务先跨 collection 清掉旧 chunk，再走 解析→清洗→切块→嵌入→入库；
+    进度通过 ``GET /jobs/{job_id}/stream`` 推送。
+    """
+    row = _load_registry_doc(doc_id, engine)
+    settings = get_settings()
+    target = _locate_original_file(row["filename"])
+    if target is None:
+        raise HTTPException(status_code=404, detail="原始文件不存在，无法重新解析")
+    coll = row.get("collection") or collection or settings.default_collection
+    job = async_jobs.create_job(
+        doc_id=doc_id,
+        filename=row["filename"],
+        collection=coll,
+        kind="reparse",
+        source=str(target),
+    )
+
+    def _run() -> None:
+        # 覆盖前先清旧片段（跨 collection，按 doc_id）
+        try:
+            for name in engine.vector_store.list_collections():
+                engine.vector_store.delete_by_doc_id(name, doc_id)
+        except Exception as exc:  # pragma: no cover - 清理失败不阻断重解析
+            logger.warning(f"重解析清理旧片段失败 doc_id={doc_id}: {exc}")
+        async_jobs.execute_ingest(
+            engine, job["job_id"], file_path=target, text=None, source=str(target)
+        )
+
+    async_jobs.start_thread(_run)
+    return ReparseResponse(job_id=job["job_id"], doc_id=doc_id, status=job["status"])
+
+
+@router.delete("/{doc_id}", status_code=204)
+def delete_document(doc_id: str, engine: RAGEngine = Depends(get_rag_engine)):
+    """删除文档：Chroma 片段 + 注册表行 + 摘要缓存 + 上传原件 / OCR 快照，一并清除。
+
+    正式语料目录（``corpus_dir``）下的原件不删除；验收以 Chroma 按
+    ``doc_id`` 查询计数为 0 为准。
+    """
+    row = _load_registry_doc(doc_id, engine)
+    settings = get_settings()
+
+    # 1) 向量片段：跨 collection 按 doc_id 删干净
+    deleted_chunks = 0
+    for name in engine.vector_store.list_collections():
+        try:
+            deleted_chunks += engine.vector_store.delete_by_doc_id(name, doc_id)
+        except Exception as exc:  # pragma: no cover - 单库失败不阻断其余清理
+            logger.warning(f"删除 collection={name} chunk 失败 doc_id={doc_id}: {exc}")
+
+    # 2) SQLite：注册表行 + 章节摘要缓存
+    registry_service.delete_document(doc_id)
+
+    # 3) 上传原件（仅 upload_dir；corpus_dir 正式语料不碰）
+    filename = row["filename"]
+    upload_root = Path(settings.upload_path).resolve()
+    candidate = (upload_root / filename).resolve()
+    if upload_root in candidate.parents and candidate.is_file():
+        try:
+            candidate.unlink()
+        except Exception as exc:  # pragma: no cover
+            logger.warning(f"删除上传原件失败 doc_id={doc_id}: {exc}")
+
+    # 4) OCR 快照目录 data/ocr/<doc_id>/
+    ocr_snapshot = Path(settings.ocr_dir) / doc_id
+    if ocr_snapshot.is_dir():
+        shutil.rmtree(ocr_snapshot, ignore_errors=True)
+
+    logger.info(f"文档已删除 doc_id={doc_id}: 清除 {deleted_chunks} 个向量片段")
+    return Response(status_code=204)
 
 
 def _parse_range(header: str, size: int) -> Tuple[int, int]:

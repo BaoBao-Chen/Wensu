@@ -12,10 +12,14 @@
 """
 from __future__ import annotations
 
+import copy
 import json
+import re
 import sqlite3
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import get_settings
 from app.db import session, utc_now
@@ -50,6 +54,7 @@ def _row_to_summary(row: sqlite3.Row) -> Dict[str, Any]:
         "progress": row["progress"],
         "collection": row["collection"],
         "summary_one_line": row["summary_one_line"],
+        "source_hash": row["source_hash"] if "source_hash" in row.keys() else None,
         "uploaded_at": row["uploaded_at"],
         "indexed_at": row["indexed_at"],
         "error": row["error"],
@@ -77,6 +82,7 @@ def upsert_document(
     progress: int = 100,
     collection: str = "",
     summary_one_line: Optional[str] = None,
+    source_hash: Optional[str] = None,
     error: Optional[str] = None,
     indexed_at: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -95,8 +101,8 @@ def upsert_document(
             INSERT INTO documents
                 (doc_id, filename, doc_name, file_type, size_bytes, pages, words,
                  chapters, chunks, status, stage, progress, collection,
-                 summary_one_line, uploaded_at, indexed_at, error)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 summary_one_line, source_hash, uploaded_at, indexed_at, error)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(doc_id) DO UPDATE SET
                 filename=excluded.filename,
                 doc_name=excluded.doc_name,
@@ -111,13 +117,14 @@ def upsert_document(
                 progress=excluded.progress,
                 collection=excluded.collection,
                 summary_one_line=COALESCE(excluded.summary_one_line, documents.summary_one_line),
+                source_hash=COALESCE(excluded.source_hash, documents.source_hash),
                 indexed_at=excluded.indexed_at,
                 error=excluded.error
             """,
             (
                 doc_id, filename, doc_name, file_type, size_bytes, pages, words,
                 chapters, chunks, status, stage, progress, collection,
-                summary_one_line, uploaded_at, indexed_at, error,
+                summary_one_line, source_hash, uploaded_at, indexed_at, error,
             ),
         )
         row = conn.execute(
@@ -183,16 +190,48 @@ def list_documents(
 # 向量库聚合（回填 + 章节树）
 # --------------------------------------------------------------------------- #
 
+# 进程内元数据缓存：一次全量拉取全部 collection 的 chunk metadata（3500+ 条），
+# 章节树 / 列表章节数 / 首页统计 / 回填都复用这份只读快照。
+#
+# 失效策略（显式为主，TTL 兜底）：
+# - 任何 Chroma 写操作（upsert / delete_by_doc_id / delete_by_source /
+#   delete_collection / update_metadata）写完后由向量库层调用
+#   :func:`invalidate_metadata_cache` 清掉；注册表删除、入库管线完成处
+#   也显式清一次；
+# - ``_META_CACHE_TTL`` 仅作兜底（跨进程误改、遗漏写路径时不至于永久脏读），
+#   不是唯一失效手段。
+_META_CACHE_TTL = 300.0
+_meta_cache: Dict[Tuple[int, Tuple[str, ...]], Tuple[float, Dict[str, List[Dict[str, Any]]]]] = {}
+_meta_cache_lock = threading.RLock()
+
+
+def invalidate_metadata_cache() -> None:
+    """清空元数据缓存（任何 Chroma 写操作完成后调用）。"""
+    with _meta_cache_lock:
+        _meta_cache.clear()
+
 
 def _iter_collection_metadatas(engine: Any) -> Dict[str, List[Dict[str, Any]]]:
-    """按 collection 读出全部 chunk metadata（测试可 monkeypatch 向量库）。"""
-    result: Dict[str, List[Dict[str, Any]]] = {}
+    """按 collection 读出全部 chunk metadata（进程内缓存，测试可 monkeypatch 向量库）。
+
+    返回值为缓存内容的深拷贝，调用方就地修改不会污染缓存；缓存键包含
+    collection 名单，新增 / 删除知识库后键变化自然 miss。
+    """
     store = engine.vector_store
     try:
         names = store.list_collections()
     except Exception as exc:  # 向量库不可用 → 上游 502/空态，这里只记日志
         logger.warning(f"读取知识库列表失败（回填注册表）: {exc}")
-        return result
+        return {}  # 不可用结果不进缓存
+
+    key = (id(store), tuple(sorted(names)))
+    now = time.monotonic()
+    with _meta_cache_lock:
+        hit = _meta_cache.get(key)
+        if hit is not None and now - hit[0] < _META_CACHE_TTL:
+            return copy.deepcopy(hit[1])
+
+    result: Dict[str, List[Dict[str, Any]]] = {}
     for name in names:
         try:
             col = store.get_or_create_collection(name)
@@ -201,7 +240,10 @@ def _iter_collection_metadatas(engine: Any) -> Dict[str, List[Dict[str, Any]]]:
         except Exception as exc:
             logger.warning(f"读取 collection={name} metadata 失败: {exc}")
             result[name] = []
-    return result
+
+    with _meta_cache_lock:
+        _meta_cache[key] = (now, copy.deepcopy(result))
+    return copy.deepcopy(result)
 
 
 def _doc_key(meta: Dict[str, Any]) -> str:
@@ -322,10 +364,24 @@ def backfill_from_vector_store(engine: Any) -> int:
     return inserted
 
 
+def _level_from_path(path: str) -> Optional[int]:
+    """从 ``section_path``（按 `>` / `＞` 分段）推断层级；无路径返回 None。"""
+    if not path:
+        return None
+    segs = [s for s in re.split(r"[>＞]", path) if s.strip()]
+    return len(segs) if segs else None
+
+
 def aggregate_sections(metadatas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """按 section_id 聚合 chunk metadata → 章节结构列表（章节树接口用）。"""
+    """按 section_id 聚合 chunk metadata → 章节结构列表（章节树接口用）。
+
+    节点保留既有字段（``section_id/section_title/section_path/char_count/...``），
+    并补 ``parent_id``（显式元数据）、``level``、``order``（第一次出现的 chunk 顺序），
+    供 :func:`build_section_tree` 拼出父子树。历史 chunk 未带父章节元数据时，
+    这里不强行定父，交给树侧按 level + 出现顺序推断（读侧兼容，不落库）。
+    """
     sections: Dict[str, Dict[str, Any]] = {}
-    for meta in metadatas:
+    for idx, meta in enumerate(metadatas):
         section_id = str(meta.get("section_id") or "").strip()
         if not section_id:
             continue
@@ -334,7 +390,11 @@ def aggregate_sections(metadatas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             {
                 "section_id": section_id,
                 "title": str(meta.get("section_title") or ""),
+                "section_path": str(meta.get("section_path") or ""),
                 "level": _to_int(meta.get("section_level")),
+                "parent_id": None,
+                "order": idx,
+                "chunk_index": None,
                 "page_start": None,
                 "page_end": None,
                 "char_count": 0,
@@ -342,15 +402,135 @@ def aggregate_sections(metadatas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             },
         )
         entry["chunk_count"] += 1
+        if entry["parent_id"] is None:
+            parent = str(meta.get("section_parent_id") or "").strip()
+            if parent and parent != section_id:
+                entry["parent_id"] = parent
         char_len = _to_int(meta.get("char_length"))
         if char_len is not None:
             entry["char_count"] += char_len
+        ci = _to_int(meta.get("chunk_index"))
+        if ci is not None:
+            entry["chunk_index"] = ci if entry["chunk_index"] is None else min(entry["chunk_index"], ci)
         ps, pe = _to_int(meta.get("page_start")), _to_int(meta.get("page_end"))
         if ps is not None:
             entry["page_start"] = ps if entry["page_start"] is None else min(entry["page_start"], ps)
         if pe is not None:
             entry["page_end"] = pe if entry["page_end"] is None else max(entry["page_end"], pe)
-    return sorted(sections.values(), key=lambda s: (s["page_start"] or 0, s["section_id"]))
+    return sorted(
+        sections.values(),
+        key=lambda s: (s["page_start"] or 0, s["chunk_index"] if s["chunk_index"] is not None else s["order"], s["section_id"]),
+    )
+
+
+def build_section_tree(sections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """把扁平章节列表拼成父子树。
+
+    节点契约字段：``id / parent_id / title / level / page_start / page_end /
+    chunk_count / children``（字段名不变）；既有聚合字段原样保留。
+
+    父节点解析顺序（读侧推断，不改库、不改 chunk 元数据）：
+    1. 显式 ``section_parent_id``（新入库 chunk 元数据）且能在本集合内解析 → 直接挂载；
+    2. 否则按 ``level`` + 文档顺序做栈式推断：遇到 level=L 的节点，弹出栈里
+       level ≥ L 的节点，栈顶（level < L）即父节点；栈空则顶层（``parent_id=null``）。
+    3. ``level`` 缺失时用 ``section_path`` 段数推断；两者都没有时退化为顶层 level=1，
+       并在节点上标 ``level_inferred=true``（仅展示用，不影响契约字段）。
+
+    ``parent_id`` 指向的父章节不在本集合内时，退化为顶层节点，避免悬空引用。
+    """
+    nodes: Dict[str, Dict[str, Any]] = {}
+    for sec in sections:
+        explicit_level = _to_int(sec.get("level"))
+        inferred_level = _level_from_path(sec.get("section_path") or "")
+        if explicit_level is not None:
+            level, level_inferred = explicit_level, False
+        elif inferred_level is not None:
+            level, level_inferred = inferred_level, True
+        else:
+            level, level_inferred = 1, True
+
+        node: Dict[str, Any] = {
+            "id": sec["section_id"],
+            "parent_id": sec.get("parent_id"),
+            "title": sec.get("title") or "",
+            "level": level,
+            "page_start": sec.get("page_start"),
+            "page_end": sec.get("page_end"),
+            "chunk_count": sec.get("chunk_count", 0),
+            "children": [],
+            "level_inferred": level_inferred,
+            "order": sec.get("order", 0),
+            "chunk_index": sec.get("chunk_index"),
+            # 向后兼容：既有字段原样带出
+            "section_id": sec["section_id"],
+            "section_title": sec.get("title") or "",
+            "section_path": sec.get("section_path") or "",
+            "char_count": sec.get("char_count", 0),
+            "has_summary": sec.get("has_summary"),
+            "summary": sec.get("summary"),
+        }
+        nodes[node["id"]] = node
+
+    ordered = sorted(
+        nodes.values(),
+        key=lambda n: (
+            n["page_start"] or 0,
+            n.get("chunk_index") if n.get("chunk_index") is not None else n.get("order", 0),
+            n["id"],
+        ),
+    )
+
+    stack: List[Dict[str, Any]] = []
+    roots: List[Dict[str, Any]] = []
+    for node in ordered:
+        explicit_pid = node["parent_id"]
+        if explicit_pid and explicit_pid in nodes and explicit_pid != node["id"]:
+            parent = nodes[explicit_pid]
+            # 栈对齐到显式父节点的祖先路径，保证后续推断基准一致
+            stack = [n for n in stack if n["level"] < parent["level"]] + [parent]
+        else:
+            while stack and stack[-1]["level"] >= node["level"]:
+                stack.pop()
+            parent = stack[-1] if stack else None
+            node["parent_id"] = parent["id"] if parent else None
+
+        if parent is not None:
+            parent["children"].append(node)
+        else:
+            roots.append(node)
+        stack.append(node)
+
+    def _sort(ns: List[Dict[str, Any]]) -> None:
+        ns.sort(
+            key=lambda n: (
+                n["page_start"] or 0,
+                n.get("chunk_index") if n.get("chunk_index") is not None else n.get("order", 0),
+                n["id"],
+            )
+        )
+        for n in ns:
+            _sort(n["children"])
+
+    _sort(roots)
+    return roots
+
+
+def delete_document(doc_id: str) -> bool:
+    """删除注册表行与该文档的章节摘要缓存；返回是否存在过记录。
+
+    向量片段由路由层按 doc_id 清 Chroma；本函数只负责 SQLite 侧（注册表 + 摘要缓存）。
+    删除后显式清空元数据缓存，避免后续聚合读到已删文档的旧 metadata。
+    """
+    with session() as conn:
+        row = conn.execute(
+            "SELECT doc_id FROM documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
+        conn.execute("DELETE FROM chapter_summaries WHERE doc_id = ?", (doc_id,))
+    invalidate_metadata_cache()
+    return True
 
 
 def _to_int(value: Any) -> Optional[int]:

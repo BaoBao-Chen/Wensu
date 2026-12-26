@@ -22,6 +22,29 @@ class IngestResultModel(BaseModel):
     error: Optional[str] = None
 
 
+class AsyncTaskItem(BaseModel):
+    job_id: str
+    doc_id: str
+    filename: str
+    status: str
+    error: Optional[str] = None
+
+
+class AsyncUploadResponse(BaseModel):
+    """异步入库受理响应：首任务字段 + 逐任务列表（兼容批量上传）"""
+
+    job_id: str
+    doc_id: str
+    status: str
+    tasks: List[AsyncTaskItem] = Field(default_factory=list)
+
+
+class ReparseResponse(BaseModel):
+    job_id: str
+    doc_id: str
+    status: str
+
+
 class CollectionInfo(BaseModel):
     name: str
     chunk_count: int

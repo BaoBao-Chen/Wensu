@@ -109,10 +109,24 @@ class ChromaVectorStore:
     def list_collections(self) -> List[str]:
         return [c.name for c in self.client.list_collections()]
 
+    @staticmethod
+    def _invalidate_meta_cache() -> None:
+        """写操作完成后清空 registry 侧的 chunk metadata 进程内缓存。
+
+        懒加载避免模块级循环导入；清缓存失败只记日志，不阻断写操作。
+        """
+        try:
+            from app.services import registry_service
+
+            registry_service.invalidate_metadata_cache()
+        except Exception as exc:  # pragma: no cover - 缓存不可用不阻断写入
+            logger.warning(f"清空元数据缓存失败（忽略）: {exc}")
+
     def delete_collection(self, name: str) -> bool:
         try:
             self.client.delete_collection(name=name)
             logger.info(f"删除 collection: {name}")
+            self._invalidate_meta_cache()
             return True
         except Exception as exc:
             logger.warning(f"删除 collection 失败 {name}: {exc}")
@@ -226,6 +240,7 @@ class ChromaVectorStore:
             embeddings=embeddings,
             metadatas=metadatas,
         )
+        self._invalidate_meta_cache()
         logger.info(f"upsert 完成: {collection_name} +{len(chunks)} chunks")
         return len(chunks)
 
@@ -269,6 +284,7 @@ class ChromaVectorStore:
             embeddings=[emb for _, emb in ordered],
             metadatas=[{k: str(v) for k, v in m.items()} for m in metadatas],
         )
+        self._invalidate_meta_cache()
         logger.info(f"元数据更新完成: {collection_name} ~{len(ids)} chunks")
         return len(ids)
 
@@ -340,5 +356,22 @@ class ChromaVectorStore:
         ids = existing.get("ids", [])
         if ids:
             col.delete(ids=ids)
+            self._invalidate_meta_cache()
             logger.info(f"删除 {collection_name} 中 source={source} 的 {len(ids)} chunks")
         return len(ids)
+
+    def delete_by_doc_id(self, collection_name: str, doc_id: str) -> int:
+        """按 doc_id 删除该文档相关的所有 chunk（DELETE / 重解析 用）"""
+        col = self.get_or_create_collection(collection_name)
+        existing = col.get(where={"doc_id": doc_id})
+        ids = existing.get("ids", [])
+        if ids:
+            col.delete(ids=ids)
+            self._invalidate_meta_cache()
+            logger.info(f"删除 {collection_name} 中 doc_id={doc_id} 的 {len(ids)} chunks")
+        return len(ids)
+
+    def count_by_doc_id(self, collection_name: str, doc_id: str) -> int:
+        """统计某 collection 中 doc_id 对应的 chunk 数（验收核对用）"""
+        col = self.get_or_create_collection(collection_name)
+        return len(col.get(where={"doc_id": doc_id}).get("ids", []))

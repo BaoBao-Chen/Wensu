@@ -137,8 +137,15 @@ class TestDocumentsLifecycle:
         r = client.get(f"/api/documents/{doc_id}/file")
         assert r.status_code == 404
 
+    @staticmethod
+    def _count_tree(nodes) -> int:
+        """章节接口返回树形结构（items[].children[]），按节点总数统计。"""
+        if not nodes:
+            return 0
+        return sum(1 + TestDocumentsLifecycle._count_tree(n.get("children") or []) for n in nodes)
+
     def test_list_chapters_match_chapters_endpoint(self, client, tmp_path):
-        """回归：/api/documents 的 chapters 与 /{id}/chapters items 长度严格相等。"""
+        """回归：/api/documents 的 chapters 与 /{id}/chapters 树节点总数严格相等。"""
         md = tmp_path / "thesis.md"
         md.write_text(
             "# 第1章 绪论\n\n研究背景正文，介绍本文的研究缘起与范围。\n\n"
@@ -163,12 +170,13 @@ class TestDocumentsLifecycle:
         doc_id = item["doc_id"]
 
         chapters = client.get(f"/api/documents/{doc_id}/chapters").json()
-        # 列表 chapters 与 /chapters 返回的 items 长度严格相等
-        assert item["chapters"] == len(chapters["items"])
+        tree_count = self._count_tree(chapters["items"])
+        # 列表 chapters 与 /chapters 返回的树节点总数严格相等
+        assert item["chapters"] == tree_count
 
         detail = client.get(f"/api/documents/{doc_id}").json()
-        assert detail["chapter_count"] == len(chapters["items"])
-        assert detail["chapters"] == len(chapters["items"])
+        assert detail["chapter_count"] == tree_count
+        assert detail["chapters"] == tree_count
 
     def test_file_not_found_404(self, client):
         r = client.get("/api/documents/doc_not_exist/file")

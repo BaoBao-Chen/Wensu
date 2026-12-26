@@ -324,6 +324,7 @@ def chunk_document(
                     "section_id": sec.section_id,
                     "section_title": sec.title,
                     "section_path": sec.path,
+                    "section_parent_id": sec.parent_id,
                     "section_level": sec.level,
                     "chunk_index_in_section": in_sec_index,
                     "paragraph_start": para_start,

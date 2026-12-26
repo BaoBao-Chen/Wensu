@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS documents (
     progress          INTEGER NOT NULL DEFAULT 0,
     collection        TEXT NOT NULL DEFAULT '',
     summary_one_line  TEXT,
+    source_hash       TEXT,
     uploaded_at       TEXT,
     indexed_at        TEXT,
     error             TEXT
@@ -210,6 +211,12 @@ def _migrate(conn: sqlite3.Connection) -> List[str]:
             """
         )
         applied.append("chapter_summaries.collection")
+
+    # 3.3：documents 增加 source_hash（入库内容哈希；reparse 后必须更新）
+    doc_cols = _columns(conn, "documents")
+    if doc_cols and "source_hash" not in doc_cols:
+        conn.execute("ALTER TABLE documents ADD COLUMN source_hash TEXT")
+        applied.append("documents.source_hash")
 
     # 3.1：conversations 增加 session_key（未传 conversation_id 时按会话键复用）
     conv_cols = _columns(conn, "conversations")
