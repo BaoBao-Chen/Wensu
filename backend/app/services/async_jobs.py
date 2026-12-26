@@ -19,15 +19,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.core.document_loader import count_words
 from app.core.sectionizer import chunk_document
 from app.services import registry_service
 from app.utils.logger import logger
 
 # 终态：进入终态后 SSE 订阅结束、后台线程退出
+STATUS_CANCELLED = "cancelled"
 TERMINAL_STATUS = {
     registry_service.STATUS_INDEXED,
     registry_service.STATUS_FAILED,
     registry_service.STATUS_NEEDS_OCR,
+    STATUS_CANCELLED,
 }
 
 _lock = threading.RLock()
@@ -65,6 +68,7 @@ def create_job(
         "result": None,
         "events": [],
         "metadata": dict(metadata or {}),
+        "cancel_requested": False,
         "created_at": _now(),
         "updated_at": _now(),
     }
@@ -94,6 +98,43 @@ def list_jobs(limit: int = 50) -> List[Dict[str, Any]]:
     with _lock:
         vals = sorted(_jobs.values(), key=lambda j: j["created_at"], reverse=True)
         return [snapshot(j["job_id"]) for j in vals[:limit]]  # type: ignore[list-item]
+
+
+def request_cancel(job_id: str) -> bool:
+    """请求取消任务：置取消标志；后台线程在阶段边界自检并终止。
+
+    已进入终态的任务不可取消，返回 False。
+    """
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job:
+            return False
+        if job["status"] in TERMINAL_STATUS:
+            return False
+        job["cancel_requested"] = True
+        return True
+
+
+def is_cancelled(job_id: str) -> bool:
+    job = snapshot(job_id)
+    return bool(job and job.get("cancel_requested"))
+
+
+def _check_cancel(job_id: str) -> bool:
+    """阶段边界自检：已请求取消则收尾（置终态 + 发 cancelled 帧），返回 True。"""
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job:
+            return True
+        if job["status"] in TERMINAL_STATUS:
+            return job["status"] == STATUS_CANCELLED
+        if not job.get("cancel_requested"):
+            return False
+        job["status"] = STATUS_CANCELLED
+        job["stage"] = "cancelled"
+        job["error"] = "任务已被取消"
+    emit(job_id, "cancelled", {"message": "任务已被用户取消"})
+    return True
 
 
 def _record(job: Dict[str, Any], event: Dict[str, Any]) -> None:
@@ -175,6 +216,8 @@ def execute_ingest(
 
     try:
         # 1) 解析（parsing）
+        if _check_cancel(job_id):
+            return
         _stage(job_id, registry_service.STATUS_PARSING, "parsing", 10, "正在解析文档")
         if file_path is not None:
             doc = engine.loader.load(file_path)
@@ -185,6 +228,8 @@ def execute_ingest(
             doc_source = source
             doc = None
 
+        if _check_cancel(job_id):
+            return
         needs_ocr = bool(
             doc is not None and doc.metadata.get("needs_ocr") == "true"
         )
@@ -212,11 +257,18 @@ def execute_ingest(
         if not text_body.strip():
             raise ValueError("文档内容为空")
 
+        if _check_cancel(job_id):
+            return
+
         # 2) 清洗（cleaning）：解析器已完成页眉页脚/目录/噪声清洗，这里进入结构化前检查
         _stage(job_id, registry_service.STATUS_CLEANING, "cleaning", 25, "正在清洗正文")
+        if _check_cancel(job_id):
+            return
 
         # 3) 切块（chunking）
         _stage(job_id, registry_service.STATUS_CHUNKING, "chunking", 50, "正在切片")
+        if _check_cancel(job_id):
+            return
         extra = dict(extra_meta)
         extra["source_hash"] = source_hash
         if doc is not None and doc.has_structure:
@@ -239,6 +291,8 @@ def execute_ingest(
 
         # 4) 嵌入（embedding）
         _stage(job_id, registry_service.STATUS_EMBEDDING, "embedding", 75, "正在生成向量")
+        if _check_cancel(job_id):
+            return
         embeddings = engine.embedder.embed([c.text for c in chunks])
         n = engine.vector_store.upsert(collection, chunks, embeddings)
         # 入库写 Chroma 完成后显式清元数据缓存（向量库层也会清，这里双保险）
@@ -251,7 +305,7 @@ def execute_ingest(
             doc_name=job["filename"],
             size_bytes=job["size_bytes"],
             pages=getattr(doc, "page_count", None),
-            words=None,
+            words=count_words(text_body),
             chapters=chapters,
             chunks=n,
             status=registry_service.STATUS_INDEXED,

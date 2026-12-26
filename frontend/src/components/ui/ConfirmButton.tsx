@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 /**
  * 两步确认按钮（删除类不可逆操作）。
@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
  */
 interface ConfirmButtonProps {
   onConfirm: () => void
-  label: string
+  label: ReactNode
   /** 武装态文案 */
   confirmLabel?: string
   className?: string

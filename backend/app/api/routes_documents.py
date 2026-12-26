@@ -7,7 +7,7 @@ import json
 import shutil
 import urllib.parse
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -17,8 +17,10 @@ from app.config import get_settings
 from app.core.rag_engine import RAGEngine
 from app.models.document import (
     AsyncUploadResponse,
+    DocumentPatchRequest,
     IngestResultModel,
     IngestTextRequest,
+    PrefsRequest,
     ReparseResponse,
 )
 from app.services import async_jobs, registry_service, section_index
@@ -514,6 +516,111 @@ def list_document_indices(
 
 
 # --------------------------------------------------------------------------- #
+# L-10 视图偏好（grid / list，服务端持久化）
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/prefs")
+def get_preferences():
+    """读取界面偏好（当前仅文档库视图模式）。"""
+    prefs = registry_service.get_prefs()
+    return {"view": prefs.get("library_view") or "list"}
+
+
+@router.put("/prefs")
+def put_preferences(payload: PrefsRequest):
+    """持久化界面偏好；view ∈ grid / list。"""
+    registry_service.set_pref("library_view", payload.view)
+    return {"view": payload.view}
+
+
+# --------------------------------------------------------------------------- #
+# L-14 任务取消 / L-08 重建索引
+# --------------------------------------------------------------------------- #
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: str):
+    """取消一个在跑的入库 / 重解析任务；终态任务不可取消（409）。"""
+    job = async_jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"任务不存在: {job_id}")
+    if job["status"] in async_jobs.TERMINAL_STATUS:
+        raise HTTPException(status_code=409, detail="任务已结束，无法取消")
+    ok = async_jobs.request_cancel(job_id)
+    if not ok:
+        raise HTTPException(status_code=409, detail="任务已结束，无法取消")
+    return {"job_id": job_id, "status": "cancelling"}
+
+
+@router.post("/rebuild-index")
+def rebuild_index(engine: RAGEngine = Depends(get_rag_engine)):
+    """重建索引：扫描 uploads 目录与注册表比对，未变文档跳过，缺失/变化的重新入库。
+
+    返回任务句柄；进度通过 ``GET /jobs/{job_id}/stream`` 推送（stage/progress/done）。
+    """
+    settings = get_settings()
+    scan_dirs = [settings.upload_path, settings.corpus_path]
+    files: List[Path] = []
+    for d in scan_dirs:
+        if d.is_dir():
+            files.extend(p for p in d.glob("*") if p.is_file() and not p.name.startswith("."))
+    total = len(files)
+
+    job = async_jobs.create_job(
+        doc_id="",
+        filename="重建索引",
+        collection=settings.default_collection,
+        kind="rebuild",
+        source=str(scan_dirs),
+    )
+
+    def _run() -> None:
+        added = skipped = failed = 0
+        # 注册表文件名 → 行，用于跳过已入库且未变的文档（按文件名比对，避免 doc_id 哈希口径漂移）
+        existing_by_name: Dict[str, Dict[str, Any]] = {}
+        for row in registry_service.list_documents(page_size=100)["items"]:
+            existing_by_name[row["filename"]] = row
+        async_jobs.emit(job["job_id"], "stage", {"stage": "rebuild", "progress": 5,
+                                                 "message": f"开始重建索引，共 {total} 个文件"})
+        for idx, target in enumerate(files, 1):
+            if async_jobs.is_cancelled(job["job_id"]):
+                async_jobs.emit(job["job_id"], "cancelled", {"message": "重建索引已被取消"})
+                return
+            existing = existing_by_name.get(target.name)
+            if existing and existing["status"] == registry_service.STATUS_INDEXED:
+                skipped += 1
+                async_jobs.emit(job["job_id"], "progress", {
+                    "stage": "rebuild", "progress": int(idx / max(1, total) * 100),
+                    "message": f"跳过未变文档 {target.name}", "index": idx, "total": total,
+                })
+                continue
+            try:
+                result = engine.ingest_file(target, collection=settings.default_collection)
+                _record_registry(result, filename=target.name,
+                                 size_bytes=target.stat().st_size, collection=None)
+                if result.success:
+                    added += 1
+                else:
+                    failed += 1
+            except Exception as exc:  # 单篇失败不阻断整轮重建
+                logger.warning(f"重建索引入库失败 {target.name}: {exc}")
+                failed += 1
+            async_jobs.emit(job["job_id"], "progress", {
+                "stage": "rebuild", "progress": int(idx / max(1, total) * 100),
+                "message": f"已处理 {target.name}", "index": idx, "total": total,
+            })
+        registry_service.invalidate_metadata_cache()
+        result = {"documents": total, "added": added, "skipped": skipped, "failed": failed}
+        async_jobs._set_state(job["job_id"], status=registry_service.STATUS_INDEXED,
+                              stage="index", progress=100, result=result)
+        async_jobs.emit(job["job_id"], "done", result)
+
+    async_jobs.start_thread(_run)
+    return {"job_id": job["job_id"], "status": job["status"], "documents": total}
+
+
+# --------------------------------------------------------------------------- #
 # P0：文档库列表 / 详情 / 章节结构 / 原文文件
 # --------------------------------------------------------------------------- #
 
@@ -573,20 +680,23 @@ def _chunk_strategy_and_parser(row: dict, engine: RAGEngine) -> Tuple[str, str]:
 
 @router.get("")
 def list_documents(
-    query: Optional[str] = Query(None, description="文件名 / 文档名模糊搜索"),
+    query: Optional[str] = Query(None, description="文件名 / 章节标题模糊搜索"),
     file_type: Optional[str] = Query(None, description="pdf / docx / md / txt / html"),
     status: Optional[str] = Query(None, description="pending / parsing / indexed / failed 等"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     collection: Optional[str] = Query(None),
+    sort: Optional[str] = Query(None, description="排序字段（白名单：uploaded_at）"),
+    order: Optional[str] = Query(None, description="asc / desc"),
     engine: RAGEngine = Depends(get_rag_engine),
 ):
-    """文档库列表（分页 + 筛选），响应 ``{items, total, page, page_size}``。
+    """文档库列表（分页 + 筛选 + 排序 + 章节标题搜索），响应 ``{items, total, page, page_size}``。
 
     ``chapters`` 与 ``GET /{doc_id}/chapters`` 同源：按向量库 metadata 中
     distinct ``section_id`` 聚合得到，不用注册表缓存的旧章节数。
     """
     registry_service.backfill_from_vector_store(engine)
+    section_hits = section_index.search_doc_ids_by_title(engine, query) if query else None
     result = registry_service.list_documents(
         query=query,
         file_type=file_type,
@@ -594,6 +704,9 @@ def list_documents(
         page=page,
         page_size=page_size,
         collection=collection,
+        sort=sort,
+        order=order,
+        section_doc_ids=section_hits,
     )
     section_counts = section_index.get_section_counts(engine)
     for item in result["items"]:
@@ -622,6 +735,36 @@ def get_document(
         "chunk_strategy": strategy,
         "parser": parser,
     }
+
+
+@router.patch("/{doc_id}")
+def patch_document(
+    doc_id: str,
+    payload: DocumentPatchRequest,
+    engine: RAGEngine = Depends(get_rag_engine),
+):
+    """L-18 重命名 / L-17 分类：只改注册表展示名与分类，不动原件与向量库。"""
+    registry_service.backfill_from_vector_store(engine)
+    title: Optional[str] = None
+    if payload.title is not None:
+        title = payload.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="文档名不能为空")
+        if len(title) > 100:
+            raise HTTPException(status_code=400, detail="文档名不能超过 100 字")
+    # 未传 category 时保留原值；显式传 null 才清空（哨兵区分「未传」与「清空」）
+    if "category" not in payload.model_fields_set:
+        category: Any = registry_service._UNSET
+    else:
+        category = payload.category
+        if category is not None and category not in registry_service.VALID_CATEGORIES:
+            raise HTTPException(status_code=400, detail="分类必须是 primary / compare / reference")
+    row = registry_service.patch_document(
+        doc_id, title=title, category=category
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"文档不存在: {doc_id}")
+    return row
 
 
 def _flatten_tree(nodes: List[dict]) -> List[dict]:
@@ -655,15 +798,15 @@ def get_document_chapters(
         for item in svc.list_summaries(
             doc_id, scope="chapter", collection=coll or get_settings().default_collection
         ):
-            if item.section_id:
-                summaries[item.section_id] = item
+            if item.get("section_id"):
+                summaries[item["section_id"]] = item
     except Exception as exc:  # pragma: no cover - 摘要库不可用不阻断章节树
         logger.warning(f"读取章节摘要缓存失败: {exc}")
 
     for node in _flatten_tree(tree):
         cached = summaries.get(node["id"])
         node["has_summary"] = cached is not None
-        node["summary"] = cached.summary if cached else None
+        node["summary"] = cached["summary"] if cached else None
     return {"doc_id": doc_id, "items": tree}
 
 

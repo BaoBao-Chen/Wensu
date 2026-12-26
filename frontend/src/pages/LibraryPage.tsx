@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   BookOpen,
   ChevronDown,
   Columns2,
+  Copy,
   Download,
   File,
   FileText,
   Filter,
   Grid3x3,
+  List,
   RefreshCw,
   Search,
   Sparkles,
@@ -21,34 +24,49 @@ import {
   useChapters,
   useDeleteDocument,
   useDocuments,
+  useHealth,
   useOcrCloud,
   useOcrStatus,
   useReparseDocument,
   useStats,
   useTriggerOcr,
 } from '@/api/queries'
-import { streamOcrJob } from '@/api/ocr'
+import { streamOcrJob, triggerOcr } from '@/api/ocr'
 import { API_BASE } from '@/api/http'
+import {
+  cancelJob,
+  exportChapter,
+  exportDocument,
+  getPrefs,
+  patchDocument,
+  rebuildIndex,
+  putPrefs,
+} from '@/api/documents'
+import { streamSummary, type SummaryOut } from '@/api/summaries'
+import { ConfirmButton } from '@/components/ui/ConfirmButton'
+import { ACCEPT_ATTR, DEFAULT_MAX_UPLOAD_MB, validateUploadFiles } from '@/lib/uploadValidation'
+import { copyText } from '@/lib/download'
 import { useUiStore } from '@/store/uiStore'
-import type { ChapterNode, DocumentSummary, DocStatus, OcrDocStatus } from '@/api/types'
+import { toast } from '@/store/toastStore'
+import type {
+  ChapterNode,
+  DocCategory,
+  DocumentSummary,
+  DocStatus,
+  OcrDocStatus,
+} from '@/api/types'
 import { formatRelativeTime } from '@/lib/utils'
 import { flattenTree, findChapter, chapterId } from '@/lib/chapters'
 import {
   createJobState,
   reduceJobEvent,
-  resetForRetry,
   stageLabel,
   type JobState,
 } from '@/lib/uploadJob'
 import { isOcrBranch, ocrButtonState } from '@/lib/ocr'
-import {
-  armDelete,
-  canConfirmDelete,
-  clearDelete,
-  DELETE_ARM_TTL,
-  type DeleteArm,
-} from '@/lib/docActions'
+import type { SseFrame } from '@/api/sse'
 import '@/styles/ocr-card.css'
+import '@/styles/library.css'
 
 const SEGS: { label: string; status: DocStatus | undefined }[] = [
   { label: '全部', status: undefined },
@@ -57,6 +75,21 @@ const SEGS: { label: string; status: DocStatus | undefined }[] = [
   { label: '解析中', status: 'parsing' },
   { label: '失败', status: 'failed' },
 ]
+
+const PAGE_SIZE = 10
+
+type JobKind = 'upload' | 'reparse' | 'ocr' | 'rebuild'
+
+interface LibJob extends JobState {
+  kind: JobKind
+  files?: File[]
+}
+
+const CATEGORY_LABEL: Record<DocCategory, string> = {
+  primary: '主文档',
+  compare: '对比文献',
+  reference: '参考文献',
+}
 
 function docPill(doc: DocumentSummary): { cls: string; text: string } {
   switch (doc.status) {
@@ -77,24 +110,50 @@ function docPill(doc: DocumentSummary): { cls: string; text: string } {
 
 const IN_FLIGHT: DocStatus[] = ['pending', 'parsing', 'cleaning', 'chunking', 'embedding', 'ocr_running']
 
-/** 解析进行中（非终态） */
-function isInFlight(doc: DocumentSummary | undefined): boolean {
+function isInFlight(doc: DocumentSummary | null | undefined): boolean {
   if (!doc) return false
   return IN_FLIGHT.includes(doc.status)
 }
 
+/** 任务卡阶段 → 展示文案（补取消态） */
+function jobStageText(job: LibJob): string {
+  if (job.stage === 'cancelled') return '已取消'
+  return stageLabel(job.stage)
+}
+
 export function LibraryPage() {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+
   const [seg, setSeg] = useState(0)
   const [keyword, setKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
+  const [view, setView] = useState<'grid' | 'list'>('list')
+
   const selectedDocId = useUiStore((s) => s.selectedDocId)
   const selectDoc = useUiStore((s) => s.selectDoc)
+  const compareDocIds = useUiStore((s) => s.compareDocIds)
+  const addToCompare = useUiStore((s) => s.addToCompare)
+  const removeFromCompare = useUiStore((s) => s.removeFromCompare)
 
-  const { data: docs, isLoading, isError } = useDocuments({
+  const health = useHealth()
+  const maxMb = health.data?.max_upload_size_mb ?? DEFAULT_MAX_UPLOAD_MB
+
+  const { data: envelope, isLoading, isError } = useDocuments({
     query: keyword || undefined,
     status: SEGS[seg].status,
-    pageSize: 100,
+    page,
+    pageSize: PAGE_SIZE,
+    order,
   })
+  const docs = envelope?.items ?? []
+  const total = envelope?.total ?? 0
+  // 第四块「已完成解析」分子取全局已解析总数（不受当前筛选 / 分页影响）
+  const { data: indexedEnvelope } = useDocuments({ status: 'indexed', pageSize: 1 })
+
   const { data: stats } = useStats()
   const { data: chapters } = useChapters(selectedDocId)
   const deleteMutation = useDeleteDocument()
@@ -107,184 +166,277 @@ export function LibraryPage() {
   const cloudAvailable = ocrCloud?.available ?? null
   const cloudReason = ocrCloud?.reason ?? ''
 
-  const [jobs, setJobs] = useState<JobState[]>([])
+  const [jobs, setJobs] = useState<LibJob[]>([])
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null)
-  const [arm, setArm] = useState<DeleteArm>(clearDelete())
-  const fileRef = useRef<HTMLInputElement>(null)
-  const abortRef = useRef<Map<string, { abort: () => void }>>(new Map())
 
-  const selected = docs?.find((d) => d.doc_id === selectedDocId)
+  // 视图偏好（L-10）：挂载读取，切换即写库
+  const { data: prefs } = useQuery({ queryKey: ['prefs'], queryFn: getPrefs })
+  useEffect(() => {
+    if (prefs?.view) setView(prefs.view)
+  }, [prefs?.view])
+
+  const fileRef = useRef<HTMLInputElement>(null)
+  const dropRef = useRef<HTMLDivElement>(null)
+  const abortRef = useRef<Map<string, { abort: () => void }>>(new Map())
+  const summaryAbortRef = useRef<{ abort: () => void } | null>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const dragDepth = useRef(0)
+
+  // 摘要流式状态
+  const [genScope, setGenScope] = useState<'document' | 'chapter' | null>(null)
+  const [chapterProgress, setChapterProgress] = useState<{ index: number; total: number; title?: string } | null>(null)
+  const [documentSummary, setDocumentSummary] = useState<SummaryOut | null>(null)
+  const [chapterSummary, setChapterSummary] = useState<SummaryOut | null>(null)
+  const [summaryError, setSummaryError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  // 内联改名（L-18）
+  const [renameId, setRenameId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
+
+  const selected = docs.find((d) => d.doc_id === selectedDocId) ?? null
   const selectedOcr = selected ? ocrMap[selected.doc_id] : undefined
   const inFlight = isInFlight(selected)
 
+  // —— 跨域 state：autoUpload / intent=upload 打开选择器；focus=chapters 聚焦右栏；?doc= 定位 ——
+  const state = (location.state ?? {}) as {
+    autoUpload?: boolean
+    focus?: string
+    intent?: string
+  }
+  const stateConsumed = useRef(false)
+  useEffect(() => {
+    if (stateConsumed.current) return
+    stateConsumed.current = true
+    const wantUpload = Boolean(state.autoUpload) || state.intent === 'upload'
+    if (wantUpload) {
+      window.setTimeout(() => fileRef.current?.click(), 60)
+    }
+    if (state.focus === 'chapters') {
+      window.setTimeout(() => panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80)
+    }
+    const docParam = searchParams.get('doc')
+    if (docParam) selectDoc(docParam)
+    // 用完清掉 state，避免刷新重复触发
+    navigate('/library', { replace: true, state: {} })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // 当前选中项不在列表中时，默认选中第一篇（优先已解析）
   useEffect(() => {
-    if (!docs || docs.length === 0 || selected) return
+    if (docs.length === 0 || selected) return
     const firstIndexed = docs.find((d) => d.status === 'indexed') ?? docs[0]
     selectDoc(firstIndexed.doc_id)
   }, [docs, selected, selectDoc])
 
-  // 卸载时中断未结束的任务流
+  // 切换文档时中断未结束的摘要流
+  useEffect(() => {
+    summaryAbortRef.current?.abort()
+    summaryAbortRef.current = null
+    setChapterSummary(null)
+    setDocumentSummary(null)
+    setChapterProgress(null)
+    setSummaryError(null)
+  }, [selectedDocId])
+
+  // 卸载时中断所有任务流与摘要流
   useEffect(() => {
     const aborts = abortRef.current
     return () => {
-      aborts.forEach((client) => client.abort())
+      aborts.forEach((c) => c.abort())
       aborts.clear()
+      summaryAbortRef.current?.abort()
     }
   }, [])
 
-  const attachJobStream = (jobId: string) => {
-    const client = streamDocumentJob(jobId, {
-      onEvent: (frame) => {
-        setJobs((prev) => prev.map((j) => (j.jobId === jobId ? reduceJobEvent(j, frame) : j)))
-        if (frame.event === 'done' || frame.event === 'error') {
-          void queryClient.invalidateQueries({ queryKey: ['documents'] })
-        }
-      },
-      onError: (err) =>
-        setJobs((prev) =>
-          prev.map((j) =>
-            j.jobId === jobId
-              ? { ...j, phase: 'failed', error: err instanceof Error ? err.message : '任务读取失败' }
-              : j,
-          ),
-        ),
-    })
+  const attachJobStream = (jobId: string, stream: 'job' | 'ocr') => {
+    const client = stream === 'ocr' ? streamOcrJob(jobId, handlers(jobId)) : streamDocumentJob(jobId, handlers(jobId))
     abortRef.current.set(jobId, client)
+
+    function handlers(target: string) {
+      let stageRefreshed = false
+      return {
+        onEvent: (frame: SseFrame) => {
+          setJobs((prev) =>
+            prev.map((j) =>
+              j.jobId === target ? { ...reduceJobEvent(j, frame), kind: j.kind, files: j.files } : j,
+            ),
+          )
+          if (frame.event === 'stage' && !stageRefreshed) {
+            stageRefreshed = true
+            void queryClient.invalidateQueries({ queryKey: ['documents'] })
+          }
+          if (frame.event === 'done' || frame.event === 'error' || frame.event === 'cancelled') {
+            void queryClient.invalidateQueries({ queryKey: ['documents'] })
+            void queryClient.invalidateQueries({ queryKey: ['documents', 'ocr-status'] })
+          }
+        },
+        onError: (err: Error) =>
+          setJobs((prev) =>
+            prev.map((j) =>
+              j.jobId === target
+                ? { ...j, phase: 'failed', error: err instanceof Error ? err.message : '任务读取失败' }
+                : j,
+            ),
+          ),
+      }
+    }
   }
 
-  const attachOcrJobStream = (jobId: string) => {
-    let stageRefreshed = false
-    const client = streamOcrJob(jobId, {
-      onEvent: (frame) => {
-        setJobs((prev) => prev.map((j) => (j.jobId === jobId ? reduceJobEvent(j, frame) : j)))
-        // 首帧 stage 后刷新一次文档列表，使卡片由「开始解析」翻为「解析中」（SSE 驱动，非轮询）
-        if (!stageRefreshed && frame.event === 'stage') {
-          stageRefreshed = true
-          void queryClient.invalidateQueries({ queryKey: ['documents'] })
-        }
-        if (frame.event === 'done' || frame.event === 'error') {
-          void queryClient.invalidateQueries({ queryKey: ['documents'] })
-          void queryClient.invalidateQueries({ queryKey: ['documents', 'ocr-status'] })
-        }
-      },
-      onError: (err) =>
-        setJobs((prev) =>
-          prev.map((j) =>
-            j.jobId === jobId
-              ? { ...j, phase: 'failed', error: err instanceof Error ? err.message : 'OCR 任务读取失败' }
-              : j,
-          ),
-        ),
-    })
-    abortRef.current.set(jobId, client)
-  }
+  const addJob = (job: LibJob) => setJobs((prev) => [job, ...prev])
 
   const onTriggerOcr = async (doc: DocumentSummary) => {
     try {
       const h = await triggerOcrMutation.mutateAsync({ docId: doc.doc_id })
-      setJobs((prev) => [...prev, createJobState(h.job_id, doc.doc_name, doc.doc_id)])
-      attachOcrJobStream(h.job_id)
+      addJob({ ...createJobState(h.job_id, doc.doc_name, doc.doc_id), kind: 'ocr' })
+      attachJobStream(h.job_id, 'ocr')
     } catch (err) {
-      setJobs((prev) => [
-        ...prev,
-        {
-          jobId: `ocr-${doc.doc_id}`,
-          docId: doc.doc_id,
-          filename: doc.doc_name,
-          phase: 'failed' as const,
-          stage: 'pending',
-          progress: 0,
-          message: null,
-          error: err instanceof Error ? err.message : 'OCR 触发失败',
-        },
-      ])
+      addJob({
+        jobId: `ocr-${doc.doc_id}`,
+        docId: doc.doc_id,
+        filename: doc.doc_name,
+        phase: 'failed',
+        stage: 'pending',
+        progress: 0,
+        message: null,
+        error: err instanceof Error ? err.message : 'OCR 触发失败',
+        kind: 'ocr',
+      })
     }
   }
 
   const onFiles = async (files: File[]) => {
     if (files.length === 0) return
+    const { ok, rejected } = validateUploadFiles(files, maxMb)
+    rejected.forEach((r, i) => {
+      addJob({
+        jobId: `reject-${Date.now()}-${i}`,
+        docId: null,
+        filename: r.name,
+        phase: 'failed',
+        stage: 'pending',
+        progress: 0,
+        message: null,
+        error: r.reason,
+        kind: 'upload',
+      })
+    })
+    if (ok.length === 0) return
     try {
-      const handles = await uploadDocuments(files)
+      const handles = await uploadDocuments(ok)
       handles.forEach((h, i) => {
-        const filename = h.filename ?? files[i]?.name ?? '未命名文档'
+        const filename = h.filename ?? ok[i]?.name ?? '未命名文档'
         if (!h.job_id || h.status === 'failed') {
-          setJobs((prev) => [
-            ...prev,
-            {
-              jobId: h.job_id || `upload-${Date.now()}-${i}`,
-              docId: h.doc_id,
-              filename,
-              phase: 'failed' as const,
-              stage: 'pending',
-              progress: 0,
-              message: null,
-              error: h.error ?? '上传受理失败',
-            },
-          ])
+          addJob({
+            jobId: h.job_id || `upload-${Date.now()}-${i}`,
+            docId: h.doc_id,
+            filename,
+            phase: 'failed',
+            stage: 'pending',
+            progress: 0,
+            message: null,
+            error: h.error ?? '上传受理失败',
+            kind: 'upload',
+            files: ok,
+          })
           return
         }
-        setJobs((prev) => [...prev, createJobState(h.job_id, filename, h.doc_id)])
-        attachJobStream(h.job_id)
+        addJob({ ...createJobState(h.job_id, filename, h.doc_id), kind: 'upload', files: ok })
+        attachJobStream(h.job_id, 'job')
       })
     } catch (err) {
-      setJobs((prev) => [
-        ...prev,
-        {
-          jobId: `upload-${Date.now()}`,
-          docId: null,
-          filename: files.map((f) => f.name).join('、'),
-          phase: 'failed',
-          stage: 'pending',
-          progress: 0,
-          message: null,
-          error: err instanceof Error ? err.message : '上传失败',
-        },
-      ])
+      addJob({
+        jobId: `upload-${Date.now()}`,
+        docId: null,
+        filename: ok.map((f) => f.name).join('、'),
+        phase: 'failed',
+        stage: 'pending',
+        progress: 0,
+        message: null,
+        error: err instanceof Error ? err.message : '上传失败',
+        kind: 'upload',
+        files: ok,
+      })
     }
   }
 
   const onReparse = async (doc: DocumentSummary) => {
     try {
       const h = await reparseMutation.mutateAsync({ docId: doc.doc_id })
-      setJobs((prev) => [...prev, createJobState(h.job_id, doc.doc_name, doc.doc_id)])
-      attachJobStream(h.job_id)
+      addJob({ ...createJobState(h.job_id, doc.doc_name, doc.doc_id), kind: 'reparse' })
+      attachJobStream(h.job_id, 'job')
     } catch (err) {
-      setJobs((prev) => [
-        ...prev,
-        {
-          jobId: `reparse-${doc.doc_id}`,
-          docId: doc.doc_id,
-          filename: doc.doc_name,
-          phase: 'failed',
-          stage: 'pending',
-          progress: 0,
-          message: null,
-          error: err instanceof Error ? err.message : '重新解析失败',
-        },
-      ])
+      addJob({
+        jobId: `reparse-${doc.doc_id}`,
+        docId: doc.doc_id,
+        filename: doc.doc_name,
+        phase: 'failed',
+        stage: 'pending',
+        progress: 0,
+        message: null,
+        error: err instanceof Error ? err.message : '重新解析失败',
+        kind: 'reparse',
+      })
     }
+  }
+
+  const onRebuild = async () => {
+    try {
+      const res = await rebuildIndex()
+      addJob({ ...createJobState(res.job_id, '重建索引', null), kind: 'rebuild' })
+      attachJobStream(res.job_id, 'job')
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '重建索引失败', 'error')
+    }
+  }
+
+  const onCancelJob = async (job: LibJob) => {
+    if (!job.jobId || job.stage === 'cancelled') return
+    try {
+      await cancelJob(job.jobId)
+    } catch {
+      // 任务已结束时后端 409，前端按终态展示即可
+    }
+    setJobs((prev) =>
+      prev.map((j) =>
+        j.jobId === job.jobId
+          ? { ...j, stage: 'cancelled', phase: 'failed', error: '任务已被取消' }
+          : j,
+      ),
+    )
+  }
+
+  const retryJob = async (job: LibJob) => {
+    setJobs((prev) => prev.filter((j) => j.jobId !== job.jobId))
+    if (job.kind === 'upload') {
+      if (!job.files?.length) {
+        toast('原文件已不可用，请重新选择文件', 'error')
+        return
+      }
+      await onFiles(job.files)
+      return
+    }
+    if (!job.docId) return
+    const doc = docs.find((d) => d.doc_id === job.docId)
+    if (!doc) return
+    if (job.kind === 'reparse') await onReparse(doc)
+    else if (job.kind === 'ocr') await onTriggerOcr(doc)
+    else if (job.kind === 'rebuild') await onRebuild()
   }
 
   const onDelete = (doc: DocumentSummary) => {
-    const now = Date.now()
-    if (canConfirmDelete(arm, doc.doc_id, now)) {
-      deleteMutation.mutate(
-        { docId: doc.doc_id },
-        { onSuccess: () => setArm(clearDelete()) },
-      )
-    } else {
-      setArm(armDelete(doc.doc_id, now))
-      window.setTimeout(() => {
-        setArm((prev) => (canConfirmDelete(prev, doc.doc_id, Date.now()) ? clearDelete() : prev))
-      }, DELETE_ARM_TTL)
-    }
-  }
-
-  const retryJob = (job: JobState) => {
-    setJobs((prev) => prev.map((j) => (j.jobId === job.jobId ? resetForRetry(j) : j)))
-    attachJobStream(job.jobId)
+    deleteMutation.mutate(
+      { docId: doc.doc_id },
+      {
+        onSuccess: () => {
+          // 删除后空页回落上一页（L-13）
+          if (docs.length === 1 && page > 1) setPage((p) => p - 1)
+          void queryClient.invalidateQueries({ queryKey: ['documents'] })
+        },
+      },
+    )
   }
 
   const toggleChapter = (id: string) =>
@@ -297,18 +449,148 @@ export function LibraryPage() {
 
   const openChapter = (node: ChapterNode) => {
     setActiveChapterId(chapterId(node))
-    const page = node.page_start ?? node.page_end
+    const pageNo = node.page_start ?? node.page_end
     if (!selected?.doc_id) return
     const url = `${API_BASE}/documents/${encodeURIComponent(selected.doc_id)}/file${
-      page != null ? `#page=${page}` : ''
+      pageNo != null ? `#page=${pageNo}` : ''
     }`
     window.open(url, '_blank', 'noopener')
   }
 
-  const flatChapters = flattenTree(chapters ?? [], collapsed)
+  // —— 摘要生成（L-02 全文 / L-03 本章） ——
+  const summaryHandlers = (scope: 'document' | 'chapter') => ({
+    onStarted: () => setGenScope(scope),
+    onCacheHit: () => undefined,
+    onChapterStarted: (c: { index: number; total: number; title?: string }) =>
+      setChapterProgress({ index: c.index, total: c.total, title: c.title }),
+    onChapterDone: (c: { index: number; total: number; title?: string }) =>
+      setChapterProgress({ index: c.index, total: c.total, title: c.title }),
+    onDone: (out: SummaryOut) => {
+      if (scope === 'document') setDocumentSummary(out)
+      else setChapterSummary(out)
+      setGenScope(null)
+      setChapterProgress(null)
+      setSummaryError(null)
+      void queryClient.invalidateQueries({ queryKey: ['chapters', selectedDocId] })
+      void queryClient.invalidateQueries({ queryKey: ['summaries', selectedDocId] })
+    },
+    onError: (err: Error) => {
+      setGenScope(null)
+      setChapterProgress(null)
+      setSummaryError(err.message)
+      toast(err.message, 'error')
+    },
+  })
+
+  const generateDocumentSummary = async () => {
+    if (!selected || genScope) return
+    summaryAbortRef.current?.abort()
+    setSummaryError(null)
+    const client = streamSummary(selected.doc_id, { scope: 'document' }, summaryHandlers('document'))
+    summaryAbortRef.current = client
+  }
+
   const activeChapter = activeChapterId ? findChapter(chapters ?? [], activeChapterId) : null
-  const indexedCount = docs?.filter((d) => d.status === 'indexed').length ?? 0
+
+  const chapterSummaryText = activeChapter?.summary ?? chapterSummary?.summary ?? null
+  const chapterSummaryLoading = genScope === 'chapter'
+
+  const chapterGenerateDisabled = useMemo(() => {
+    if (!selected) return { disabled: true, reason: '请先选择文档' }
+    if (selected.status !== 'indexed') return { disabled: true, reason: '文档解析完成后可生成章节摘要' }
+    if (!activeChapter) return { disabled: true, reason: '请先选择章节' }
+    if (!activeChapter.section_id) return { disabled: true, reason: '该节点不支持章节摘要' }
+    return { disabled: false, reason: '' }
+  }, [selected, activeChapter])
+
+  const generateChapterSummary = async () => {
+    if (!selected || !activeChapter || chapterGenerateDisabled.disabled || genScope) return
+    summaryAbortRef.current?.abort()
+    setSummaryError(null)
+    const client = streamSummary(
+      selected.doc_id,
+      { scope: 'chapter', section_id: activeChapter.section_id },
+      summaryHandlers('chapter'),
+    )
+    summaryAbortRef.current = client
+  }
+
+  const onCopyChapter = async () => {
+    if (!chapterSummaryText) return
+    const ok = await copyText(chapterSummaryText)
+    if (ok) {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    }
+  }
+
+  const onExportChapter = async () => {
+    if (!selected || !activeChapter) return
+    try {
+      await exportChapter(selected.doc_id, chapterId(activeChapter), 'md')
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '导出本章失败', 'error')
+    }
+  }
+
+  const onExportDocument = async () => {
+    if (!selected) return
+    try {
+      await exportDocument(selected.doc_id, 'md')
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '导出文档失败', 'error')
+    }
+  }
+
+  // —— 分类（L-17） / 改名（L-18） ——
+  const onChangeCategory = async (doc: DocumentSummary, category: DocCategory | null) => {
+    try {
+      await patchDocument(doc.doc_id, { category })
+      void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '分类更新失败', 'error')
+    }
+  }
+
+  const startRename = (doc: DocumentSummary) => {
+    setRenameId(doc.doc_id)
+    setRenameDraft(doc.doc_name)
+    setRenameError(null)
+  }
+
+  const submitRename = async (doc: DocumentSummary) => {
+    const next = renameDraft.trim()
+    if (!next) {
+      setRenameError('文档名不能为空')
+      return
+    }
+    if (next.length > 100) {
+      setRenameError('文档名不能超过 100 字')
+      return
+    }
+    try {
+      await patchDocument(doc.doc_id, { title: next })
+      void queryClient.invalidateQueries({ queryKey: ['documents'] })
+      setRenameId(null)
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : '重命名失败')
+    }
+  }
+
+  const onCompare = (doc: DocumentSummary) => {
+    if (compareDocIds.includes(doc.doc_id)) {
+      removeFromCompare(doc.doc_id)
+      return
+    }
+    addToCompare(doc.doc_id)
+    navigate('/compare')
+  }
+
+  const flatChapters = flattenTree(chapters ?? [], collapsed)
+  const indexedCount = indexedEnvelope?.total ?? 0
   const chapterBadge = selected?.chapters ?? chapters?.length ?? 0
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
     <section className="view">
@@ -321,7 +603,7 @@ export function LibraryPage() {
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn">
+          <button className="btn" onClick={() => void onRebuild()}>
             <RefreshCw size={16} />
             重建索引
           </button>
@@ -350,15 +632,34 @@ export function LibraryPage() {
         </div>
         <div className="stat">
           <b>
-            {indexedCount}
-            {docs?.length != null ? ` / ${docs.length}` : ''}
+            {isLoading ? '—' : `${indexedCount} / ${total}`}
           </b>
           <span>已完成解析</span>
           <i className="bar" style={{ width: '75%' }} />
         </div>
       </div>
 
-      <div className="dropzone">
+      <div
+        ref={dropRef}
+        className={`dropzone${dragDepth.current > 0 ? ' dragover' : ''}`}
+        onDragEnter={(e) => {
+          e.preventDefault()
+          dragDepth.current += 1
+          dropRef.current?.classList.add('dragover')
+        }}
+        onDragOver={(e) => e.preventDefault()}
+        onDragLeave={() => {
+          dragDepth.current = Math.max(0, dragDepth.current - 1)
+          if (dragDepth.current === 0) dropRef.current?.classList.remove('dragover')
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          dragDepth.current = 0
+          dropRef.current?.classList.remove('dragover')
+          const files = Array.from(e.dataTransfer?.files ?? [])
+          void onFiles(files)
+        }}
+      >
         <div className="dz-ico">
           <Upload size={22} />
         </div>
@@ -373,14 +674,14 @@ export function LibraryPage() {
             </span>
           </h4>
           <p>
-            单文件 ≤ 80 MB，支持批量 · 自动识别<b>目录、图表、公式</b>与页眉页脚
+            单文件 ≤ {maxMb} MB，支持批量 · 自动识别<b>目录、图表、公式</b>与页眉页脚
           </p>
         </div>
         <input
           ref={fileRef}
           type="file"
           multiple
-          accept=".pdf,.docx"
+          accept={ACCEPT_ATTR}
           style={{ display: 'none' }}
           onChange={(e) => {
             void onFiles(Array.from(e.target.files ?? []))
@@ -389,19 +690,27 @@ export function LibraryPage() {
         />
         <div className="dz-files">
           {jobs.map((job) => (
-            <div className={`up ${job.phase === 'failed' ? 'fail' : ''}`} key={job.jobId}>
+            <div className={`up ${job.phase === 'failed' ? 'fail' : ''}${job.stage === 'cancelled' ? ' cancelled' : ''}`} key={job.jobId}>
               <span className="nm" title={job.filename}>{job.filename}</span>
-              <span className="stage">{stageLabel(job.stage)}</span>
+              <span className="stage">{jobStageText(job)}</span>
               <span className="track">
                 <i className={job.phase === 'failed' ? 'o' : ''} style={{ width: `${job.progress}%` }} />
               </span>
               <span className="pc">
-                {job.phase === 'done' ? '完成' : job.phase === 'failed' ? '失败' : `${job.progress}%`}
+                {job.stage === 'cancelled' ? '已取消' : job.phase === 'done' ? '完成' : job.phase === 'failed' ? '失败' : `${job.progress}%`}
               </span>
-              {job.phase === 'failed' && (
-                <button className="up-retry" onClick={() => retryJob(job)}>
+              {job.phase === 'failed' && job.stage !== 'cancelled' && (
+                <button className="up-retry" onClick={() => void retryJob(job)}>
                   重试
                 </button>
+              )}
+              {job.phase === 'running' && (
+                <button className="job-cancel" onClick={() => void onCancelJob(job)}>
+                  取消
+                </button>
+              )}
+              {job.error && job.phase === 'failed' && (
+                <span className="ocr-card-hint warn" style={{ flexBasis: '100%' }}>{job.error}</span>
               )}
             </div>
           ))}
@@ -411,7 +720,14 @@ export function LibraryPage() {
       <div className="toolbar">
         <div className="seg">
           {SEGS.map((s, i) => (
-            <button key={s.label} className={seg === i ? 'on' : ''} onClick={() => setSeg(i)}>
+            <button
+              key={s.label}
+              className={seg === i ? 'on' : ''}
+              onClick={() => {
+                setSeg(i)
+                setPage(1)
+              }}
+            >
               {s.label}
             </button>
           ))}
@@ -421,28 +737,61 @@ export function LibraryPage() {
           <input
             placeholder="搜索文档名或章节"
             value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
+            onChange={(e) => {
+              setKeyword(e.target.value)
+              setPage(1)
+            }}
           />
         </div>
         <div className="right">
-          <button className="chip-filter on">
+          <button
+            className={`chip-filter${order === 'asc' ? ' sort-on' : ''}`}
+            title="按上传时间排序"
+            onClick={() => setOrder((o) => (o === 'desc' ? 'asc' : 'desc'))}
+          >
             <Filter size={13} />
-            按上传时间
+            上传时间 {order === 'desc' ? '↓' : '↑'}
           </button>
-          <button className="icon-btn" style={{ border: '1px solid var(--line)', background: '#fff' }}>
-            <Grid3x3 size={15} />
-          </button>
+          <div className="view-toggle" title="切换网格 / 列表视图">
+            <button
+              className={view === 'list' ? 'on' : ''}
+              title="列表视图"
+              onClick={() => {
+                setView('list')
+                void putPrefs('list')
+              }}
+            >
+              <List size={15} />
+            </button>
+            <button
+              className={view === 'grid' ? 'on' : ''}
+              title="网格视图"
+              onClick={() => {
+                setView('grid')
+                void putPrefs('grid')
+              }}
+            >
+              <Grid3x3 size={15} />
+            </button>
+          </div>
         </div>
       </div>
 
       <div className="lib">
-        <div className="doc-list">
+        <div className={view === 'grid' ? 'doc-grid' : 'doc-list'}>
           {isError && <div className="sp-empty">文档列表加载失败，稍后重试。</div>}
           {!isError && isLoading && <div className="sp-empty">正在加载文档…</div>}
-          {!isError && !isLoading && docs?.length === 0 && (
-            <div className="sp-empty">没有匹配「{keyword}」的文档。</div>
+          {!isError && !isLoading && docs.length === 0 && (
+            <div className="empty-state lib-empty">
+              <div className="empty-title">
+                {keyword.trim() ? `没有匹配「${keyword.trim()}」的文档` : '该筛选条件下暂无文档'}
+              </div>
+              <div className="empty-hint">
+                {keyword.trim() ? '换个关键词，或调整上方筛选条件试试。' : '先上传文档，解析完成后会出现在这里。'}
+              </div>
+            </div>
           )}
-          {docs?.map((doc) => {
+          {docs.map((doc) => {
             const pill = docPill(doc)
             const ocr: OcrDocStatus | undefined = ocrMap[doc.doc_id]
             const cardOcr = isOcrBranch(doc.status)
@@ -453,11 +802,12 @@ export function LibraryPage() {
               cloudAvailable,
               cloudReason,
             })
-            const armed = canConfirmDelete(arm, doc.doc_id, Date.now())
+            const compared = compareDocIds.includes(doc.doc_id)
+            const renaming = renameId === doc.doc_id
             return (
               <div
                 key={doc.doc_id}
-                className={`doc-card ${selectedDocId === doc.doc_id ? 'on' : ''}`}
+                className={`doc-card ${selectedDocId === doc.doc_id ? 'on' : ''}${compared ? ' compared' : ''}`}
                 onClick={() => selectDoc(doc.doc_id)}
               >
                 <div className={`doc-ico ${doc.file_type === 'docx' ? 'word' : ''}`}>
@@ -465,7 +815,30 @@ export function LibraryPage() {
                   <span>{doc.file_type.toUpperCase()}</span>
                 </div>
                 <div className="doc-main">
-                  <div className="doc-title">{doc.doc_name}</div>
+                  {renaming ? (
+                    <div>
+                      <input
+                        className="rename-input"
+                        value={renameDraft}
+                        autoFocus
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void submitRename(doc)
+                          if (e.key === 'Escape') setRenameId(null)
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                      {renameError && <div className="rename-error">{renameError}</div>}
+                    </div>
+                  ) : (
+                    <div
+                      className="doc-title rename-target"
+                      title="点击改名"
+                      onDoubleClick={() => startRename(doc)}
+                    >
+                      {doc.doc_name}
+                    </div>
+                  )}
                   <div className="doc-sub">
                     <span>{doc.pages != null ? `${doc.pages} 页` : '页数 —'}</span>
                     <i className="sep" />
@@ -490,6 +863,38 @@ export function LibraryPage() {
                       {doc.status === 'parsing' && <i className="live" />}
                       {pill.text}
                     </span>
+                    {doc.category && (
+                      <span className="cat-pill">
+                        <select
+                          value={doc.category}
+                          title="修改分类"
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            void onChangeCategory(doc, (e.target.value || null) as DocCategory | null)
+                          }
+                        >
+                          <option value="primary">{CATEGORY_LABEL.primary}</option>
+                          <option value="compare">{CATEGORY_LABEL.compare}</option>
+                          <option value="reference">{CATEGORY_LABEL.reference}</option>
+                        </select>
+                      </span>
+                    )}
+                    {!doc.category && (
+                      <span className="cat-pill" title="设置分类">
+                        <select
+                          value=""
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            e.target.value && void onChangeCategory(doc, e.target.value as DocCategory)
+                          }
+                        >
+                          <option value="">分类</option>
+                          <option value="primary">{CATEGORY_LABEL.primary}</option>
+                          <option value="compare">{CATEGORY_LABEL.compare}</option>
+                          <option value="reference">{CATEGORY_LABEL.reference}</option>
+                        </select>
+                      </span>
+                    )}
                     {ocr?.has_cache && <span className="ocr-cache-tag">离线缓存</span>}
                   </div>
                   {ocrState.action !== 'none' && ocrState.hint && (
@@ -497,7 +902,39 @@ export function LibraryPage() {
                   )}
                 </div>
                 <div className="doc-act" onClick={(e) => e.stopPropagation()}>
-                  {ocrState.action !== 'none' ? (
+                  <button
+                    className="icon-btn"
+                    title="章节总结"
+                    onClick={() => {
+                      selectDoc(doc.doc_id)
+                      panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                    }}
+                  >
+                    <FileText size={15} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    title={compared ? '移出对比' : '加入对比'}
+                    onClick={() => onCompare(doc)}
+                  >
+                    <Columns2 size={15} />
+                  </button>
+                  {ocrState.action === 'none' && (
+                    <button className="icon-btn" title="导出文档" onClick={() => void onExportDocument()}>
+                      <Download size={15} />
+                    </button>
+                  )}
+                  {ocrState.action === 'none' && (
+                    <button
+                      className="icon-btn"
+                      title="重新解析"
+                      disabled={cardFlight || reparseMutation.isPending}
+                      onClick={() => void onReparse(doc)}
+                    >
+                      <RefreshCw size={15} />
+                    </button>
+                  )}
+                  {ocrState.action !== 'none' && (
                     <button
                       className={`ocr-btn ocr-${ocrState.action}${ocrState.disabled ? ' disabled' : ''}`}
                       disabled={ocrState.disabled}
@@ -506,38 +943,37 @@ export function LibraryPage() {
                     >
                       {ocrState.label}
                     </button>
-                  ) : (
-                    <>
-                      <button
-                        className="icon-btn"
-                        title="重新解析"
-                        disabled={cardFlight || reparseMutation.isPending}
-                        onClick={() => void onReparse(doc)}
-                      >
-                        <RefreshCw size={15} />
-                      </button>
-                      <button className="icon-btn" title="加入对比" onClick={() => selectDoc(doc.doc_id)}>
-                        <Columns2 size={15} />
-                      </button>
-                      <button className="icon-btn" title="导出">
-                        <Download size={15} />
-                      </button>
-                    </>
                   )}
-                  <button
-                    className={`icon-btn del ${armed ? 'armed' : ''}`}
-                    title={armed ? '再次点击确认删除' : '删除'}
-                    onClick={() => onDelete(doc)}
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  <ConfirmButton
+                    className="icon-btn del"
+                    label={<Trash2 size={15} />}
+                    title="删除"
+                    confirmLabel="确认删除"
+                    onConfirm={() => onDelete(doc)}
+                  />
                 </div>
               </div>
             )
           })}
+
+          {!isError && !isLoading && docs.length > 0 && (
+            <div className="pager">
+              <span className="pager-count">共 {total} 篇</span>
+              <span className="pager-spacer" />
+              <button disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                上一页
+              </button>
+              <button className="pager-page" disabled>
+                {page} / {totalPages}
+              </button>
+              <button disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                下一页
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="panel">
+        <div className="panel" ref={panelRef}>
           <div className="panel-head">
             <BookOpen size={15} style={{ color: 'var(--jade)' }} />
             <div className="t">章节结构</div>
@@ -558,14 +994,31 @@ export function LibraryPage() {
               {selected?.doc_name ?? '选择左侧文档查看章节'}
             </div>
             <div className="chap-tools">
-              <button className="btn sm">
+              <button className="btn sm" disabled={!selected || genScope === 'document'} onClick={() => void generateDocumentSummary()}>
                 <Sparkles size={15} />
-                生成全文总结
+                {genScope === 'document' ? '总结中…' : '生成全文总结'}
               </button>
-              <button className="btn sm ghost">
+              <button className="btn sm ghost" title="导出文档" disabled={!selected} onClick={() => void onExportDocument()}>
                 <Download size={15} />
               </button>
             </div>
+
+            {genScope === 'document' && chapterProgress && (
+              <div className="sum-progress">
+                <span>第 {chapterProgress.index}/{chapterProgress.total} 章</span>
+                <span className="track">
+                  <i style={{ width: `${(chapterProgress.index / Math.max(1, chapterProgress.total)) * 100}%` }} />
+                </span>
+                <span className="pc">{chapterProgress.title ?? ''}</span>
+              </div>
+            )}
+
+            {documentSummary && (
+              <div className="sum-card">
+                <div className="lbl">全文摘要</div>
+                <p>{documentSummary.summary}</p>
+              </div>
+            )}
 
             {selected?.status === 'needs_ocr' ? (
               <div className="chap ocr-note">
@@ -627,17 +1080,40 @@ export function LibraryPage() {
 
             <div className="sum-card">
               <div className="lbl">本章一句话摘要</div>
-              <p>
-                {activeChapter?.summary ?? '本章摘要尚未生成，点击「生成全文总结」由模型按目录逐章提炼。'}
-              </p>
+              {chapterSummaryText ? (
+                <p>{chapterSummaryText}</p>
+              ) : (
+                <p style={{ color: 'var(--ink-4)' }}>
+                  {chapterGenerateDisabled.disabled
+                    ? chapterGenerateDisabled.reason
+                    : '本章摘要尚未生成，点击下方按钮由模型按目录提炼。'}
+                </p>
+              )}
               <div className="sum-foot">
-                <button className="btn sm">
-                  <FileText size={15} />
-                  复制
+                <button
+                  className="btn sm"
+                  disabled={!chapterSummaryText || copied}
+                  onClick={() => void onCopyChapter()}
+                >
+                  <Copy size={15} />
+                  {copied ? '已复制' : '复制'}
                 </button>
-                <button className="btn sm">
+                <button
+                  className="btn sm"
+                  disabled={!chapterSummaryText}
+                  onClick={() => void onExportChapter()}
+                >
                   <Download size={15} />
                   导出本章
+                </button>
+                <button
+                  className="btn sm ghost"
+                  disabled={chapterGenerateDisabled.disabled || genScope === 'chapter'}
+                  title={chapterGenerateDisabled.reason}
+                  onClick={() => void generateChapterSummary()}
+                >
+                  <Sparkles size={15} />
+                  {chapterSummaryLoading ? '生成中…' : '生成本章摘要'}
                 </button>
               </div>
             </div>

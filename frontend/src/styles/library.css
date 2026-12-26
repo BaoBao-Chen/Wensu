@@ -1,0 +1,256 @@
+/* ============================================================
+   文档库域补充样式（L-05/L-08/L-10/L-11/L-13/L-17/L-18）
+   复用 globals.css 的卡片 / 章节树骨架，只补视图切换、分页、
+   分类 pill、内联改名、摘要进度、取消与对比选中态。
+   ============================================================ */
+
+/* —— 视图切换：网格多列（list 复用 globals .doc-list 单列） —— */
+.doc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(286px, 1fr));
+  gap: 12px;
+}
+
+.doc-grid .doc-card {
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  gap: 10px 12px;
+  align-items: start;
+}
+
+.doc-grid .doc-act {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 9px;
+}
+
+/* —— 分页条（L-13） —— */
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.pager .pager-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.pager .pager-spacer {
+  margin-left: auto;
+}
+
+.pager button {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font: 500 12px var(--sans);
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.pager button:hover:not(:disabled) {
+  border-color: var(--jade-soft);
+  color: var(--jade);
+}
+
+.pager button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pager .pager-page {
+  border-color: var(--jade);
+  background: var(--jade-05);
+  color: var(--jade);
+}
+
+/* —— 分类 pill（L-17）：灰色标签，可改 —— */
+.cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+  color: var(--ink-3);
+  border-radius: 99px;
+  padding: 2px 9px;
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.cat-pill select {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+  max-width: 96px;
+}
+
+.cat-pill select:disabled {
+  cursor: default;
+}
+
+/* —— 内联改名（L-18） —— */
+.rename-input {
+  width: 100%;
+  border: 1px solid var(--jade-soft);
+  border-radius: 7px;
+  padding: 3px 7px;
+  font: 500 13.5px/1.4 var(--sans);
+  color: var(--ink);
+  background: #fff;
+  outline: none;
+}
+
+.rename-error {
+  color: var(--red);
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+.doc-title.rename-target {
+  cursor: text;
+}
+
+/* —— 对比选中态（L-12） —— */
+.doc-card.compared {
+  border-color: var(--jade-soft);
+  box-shadow: 0 0 0 3px rgba(33, 90, 89, 0.08);
+}
+
+.compare-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--jade);
+  font-size: 10.5px;
+}
+
+/* —— 任务卡：取消 / 已取消（L-14） —— */
+.up .job-cancel {
+  border: 0;
+  background: none;
+  color: var(--red);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.up .job-cancel:hover {
+  text-decoration: underline;
+}
+
+.up.cancelled .nm {
+  color: var(--ink-3);
+}
+
+.up.cancelled .stage {
+  color: var(--ink-4);
+}
+
+/* —— 摘要进度（L-02 / L-03） —— */
+.sum-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+  font-size: 11.5px;
+  color: var(--jade);
+}
+
+.sum-progress .track {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+
+.sum-progress .track i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--jade-soft), var(--jade));
+}
+
+.sum-progress .pc {
+  font-variant-numeric: tabular-nums;
+  min-width: 64px;
+  text-align: right;
+}
+
+/* 摘要按钮区：本章生成 / 复制 / 导出 */
+.sum-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.sum-tools .btn.sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* 右栏工具条第二行：本章摘要操作 */
+.chap-summary-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+/* —— 排序按钮激活态 —— */
+.chip-filter.sort-on {
+  border-color: var(--jade-soft);
+  background: var(--jade-05);
+  color: var(--jade);
+}
+
+/* —— 视图切换按钮组 —— */
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.view-toggle button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: #fff;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.view-toggle button.on {
+  background: var(--jade-05);
+  color: var(--jade);
+}
+
+/* 统计块第四块骨架与列表一致 */
+.doc-list .skel-row,
+.doc-grid .skel-row {
+  height: 74px;
+  border-radius: 13px;
+}
+
+/* 空态：关键词两支（L-19）文案由组件给，这里只补间距 */
+.lib-empty {
+  grid-column: 1 / -1;
+}

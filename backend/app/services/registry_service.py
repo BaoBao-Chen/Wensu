@@ -39,6 +39,7 @@ STATUS_NEEDS_OCR = "needs_ocr"
 
 def _row_to_summary(row: sqlite3.Row) -> Dict[str, Any]:
     """注册表行 → 契约 DocumentSummary 字典（字段名与契约一致）"""
+    category = row["category"] if "category" in row.keys() else None
     return {
         "doc_id": row["doc_id"],
         "doc_name": row["doc_name"] or row["filename"],
@@ -58,6 +59,7 @@ def _row_to_summary(row: sqlite3.Row) -> Dict[str, Any]:
         "uploaded_at": row["uploaded_at"],
         "indexed_at": row["indexed_at"],
         "error": row["error"],
+        "category": category,
     }
 
 
@@ -85,6 +87,7 @@ def upsert_document(
     source_hash: Optional[str] = None,
     error: Optional[str] = None,
     indexed_at: Optional[str] = None,
+    category: Optional[str] = None,
 ) -> Dict[str, Any]:
     """upsert 一行文档注册表；已存在时保留首次 ``uploaded_at``。"""
     now = utc_now()
@@ -101,8 +104,8 @@ def upsert_document(
             INSERT INTO documents
                 (doc_id, filename, doc_name, file_type, size_bytes, pages, words,
                  chapters, chunks, status, stage, progress, collection,
-                 summary_one_line, source_hash, uploaded_at, indexed_at, error)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 summary_one_line, source_hash, uploaded_at, indexed_at, error, category)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(doc_id) DO UPDATE SET
                 filename=excluded.filename,
                 doc_name=excluded.doc_name,
@@ -119,12 +122,13 @@ def upsert_document(
                 summary_one_line=COALESCE(excluded.summary_one_line, documents.summary_one_line),
                 source_hash=COALESCE(excluded.source_hash, documents.source_hash),
                 indexed_at=excluded.indexed_at,
-                error=excluded.error
+                error=excluded.error,
+                category=COALESCE(excluded.category, documents.category)
             """,
             (
                 doc_id, filename, doc_name, file_type, size_bytes, pages, words,
                 chapters, chunks, status, stage, progress, collection,
-                summary_one_line, source_hash, uploaded_at, indexed_at, error,
+                summary_one_line, source_hash, uploaded_at, indexed_at, error, category,
             ),
         )
         row = conn.execute(
@@ -141,6 +145,16 @@ def get_document(doc_id: str) -> Optional[Dict[str, Any]]:
     return _row_to_summary(row) if row else None
 
 
+# 排序字段白名单（SQL 拼接只允许白名单列名，杜绝注入）
+_SORT_COLUMNS = {
+    "uploaded_at": "uploaded_at",
+    "doc_name": "doc_name",
+    "chapters": "chapters",
+    "chunks": "chunks",
+}
+_ORDER_DIRS = {"asc": "ASC", "desc": "DESC"}
+
+
 def list_documents(
     query: Optional[str] = None,
     file_type: Optional[str] = None,
@@ -148,8 +162,15 @@ def list_documents(
     page: int = 1,
     page_size: int = 20,
     collection: Optional[str] = None,
+    sort: Optional[str] = None,
+    order: Optional[str] = None,
+    section_doc_ids: Optional[set] = None,
 ) -> Dict[str, Any]:
-    """分页 + 模糊/类型/状态过滤；返回 ``{items, total, page, page_size}``。"""
+    """分页 + 模糊/类型/状态过滤；返回 ``{items, total, page, page_size}``。
+
+    ``section_doc_ids``：按章节标题命中的 doc_id 集合（由读侧索引快照算出）；
+    与文件名模糊命中取并集。排序列名与方向走白名单，不直接拼接外部入参。
+    """
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 20), 100))
     where: List[str] = []
@@ -164,10 +185,20 @@ def list_documents(
         where.append("status = ?")
         params.append(status)
     if query:
-        where.append("(doc_name LIKE ? OR filename LIKE ?)")
         like = f"%{query}%"
+        name_clause = "(doc_name LIKE ? OR filename LIKE ?)"
         params.extend([like, like])
+        if section_doc_ids:
+            placeholders = ",".join("?" for _ in section_doc_ids)
+            where.append(f"({name_clause} OR doc_id IN ({placeholders}))")
+            params.extend(list(section_doc_ids))
+        else:
+            where.append(name_clause)
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    sort_col = _SORT_COLUMNS.get(sort or "", "uploaded_at")
+    order_dir = _ORDER_DIRS.get((order or "").lower(), "DESC")
+    order_sql = f"ORDER BY {sort_col} {order_dir}, doc_id DESC"
 
     with session() as conn:
         total = conn.execute(
@@ -175,7 +206,7 @@ def list_documents(
         ).fetchone()[0]
         rows = conn.execute(
             f"SELECT * FROM documents {where_sql} "
-            "ORDER BY uploaded_at DESC, doc_id DESC LIMIT ? OFFSET ?",
+            f"{order_sql} LIMIT ? OFFSET ?",
             params + [page_size, (page - 1) * page_size],
         ).fetchall()
     return {
@@ -184,6 +215,90 @@ def list_documents(
         "page": page,
         "page_size": page_size,
     }
+
+
+# 允许的文档分类（L-17）
+VALID_CATEGORIES = {"primary", "compare", "reference"}
+
+
+_UNSET = "__unset__"
+
+
+def patch_document(
+    doc_id: str,
+    *,
+    title: Optional[str] = None,
+    category: Any = _UNSET,
+) -> Optional[Dict[str, Any]]:
+    """更新展示名 / 分类；返回更新后的注册表摘要，不存在返回 None。
+
+    ``category`` 用哨兵区分"未传"与"显式清空"；``None`` 落库 NULL。
+    """
+    with session() as conn:
+        row = conn.execute(
+            "SELECT * FROM documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        if not row:
+            return None
+        sets: List[str] = []
+        params: List[Any] = []
+        if title is not None:
+            sets.append("doc_name = ?")
+            params.append(title)
+        if category != "__unset__":
+            sets.append("category = ?")
+            params.append(category if category in VALID_CATEGORIES else None)
+        if sets:
+            params.append(doc_id)
+            conn.execute(
+                f"UPDATE documents SET {', '.join(sets)} WHERE doc_id = ?",
+                params,
+            )
+        row = conn.execute(
+            "SELECT * FROM documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+    return _row_to_summary(row) if row else None
+
+
+# --------------------------------------------------------------------------- #
+# 用户偏好（视图模式等，轻量 KV；懒建表，不碰主迁移脚本）
+# --------------------------------------------------------------------------- #
+
+_PREFS_KEY = "library_view"
+
+
+def _ensure_prefs_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS app_prefs (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+
+
+def get_prefs() -> Dict[str, str]:
+    """读取全部偏好（当前仅视图模式）。"""
+    with session() as conn:
+        _ensure_prefs_table(conn)
+        rows = conn.execute("SELECT key, value FROM app_prefs").fetchall()
+    return {r["key"]: r["value"] for r in rows}
+
+
+def set_pref(key: str, value: str) -> Dict[str, str]:
+    """写入单条偏好（upsert）。"""
+    with session() as conn:
+        _ensure_prefs_table(conn)
+        conn.execute(
+            """
+            INSERT INTO app_prefs(key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            """,
+            (key, value),
+        )
+        rows = conn.execute("SELECT key, value FROM app_prefs").fetchall()
+    return {r["key"]: r["value"] for r in rows}
 
 
 # --------------------------------------------------------------------------- #

@@ -106,6 +106,28 @@ def get_section_counts(engine: Any) -> Dict[str, int]:
         return copy.deepcopy(_counts)
 
 
+def search_doc_ids_by_title(engine: Any, keyword: str) -> set:
+    """按章节标题 / 路径关键词命中，返回命中的 doc_id 集合（参数化由调用方拼 IN）。
+
+    读的是第一层 metadata 快照（registry_service 缓存），不打 Chroma；
+    关键词为空时返回空集合。
+    """
+    kw = (keyword or "").strip().lower()
+    if not kw:
+        return set()
+    hits: set = set()
+    for _collection, metas in registry_service._iter_collection_metadatas(engine).items():
+        for meta in metas:
+            doc_id = registry_service._doc_key(meta)
+            if not doc_id:
+                continue
+            title = str(meta.get("section_title") or "").lower()
+            path = str(meta.get("section_path") or "").lower()
+            if kw in title or kw in path:
+                hits.add(doc_id)
+    return hits
+
+
 def invalidate(doc_id: Optional[str] = None) -> None:
     """失效索引：传 doc_id 精准清一篇；不传清空全部。"""
     with _lock:

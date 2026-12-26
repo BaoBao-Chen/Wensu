@@ -37,5 +37,6 @@ def health_check():
         "rerank_model": settings.rerank_model if settings.rerank_enabled else "",
         "evidence_min_score": settings.evidence_min_score,
         "no_context_template_mode": settings.no_context_template_mode,
+        "max_upload_size_mb": settings.max_upload_size_mb,
         # 注意:embedding_api_key 属于敏感信息,绝不通过健康检查接口返回
     }
