@@ -14,6 +14,7 @@ import type {
   ComparisonResult,
   CompareDetailResult,
   CompareSummary,
+  ConversationDetail,
   ConversationSummary,
   DeleteDocumentResult,
   DocumentSummary,
@@ -26,8 +27,10 @@ import type {
   OcrStatusMap,
   OcrTriggerResult,
   PageEnvelope,
+  QuickSearchResult,
   StatsOverview,
 } from './types'
+import { triggerDownload } from '@/lib/download'
 
 /** mock 模式占位：统计缺省为空态，不编造文档数 / 片段数 */
 const EMPTY_STATS: StatsOverview = {
@@ -75,23 +78,39 @@ export interface DocumentQuery {
   status?: string
   page?: number
   pageSize?: number
+  /** 排序方向（后端白名单：uploaded_at，asc/desc） */
+  order?: 'asc' | 'desc'
 }
 
-/** 文档库列表（筛选 / 搜索 / 分页由后端处理，契约 §2.2） */
+/**
+ * 文档库列表（筛选 / 搜索 / 排序 / 分页由后端处理，契约 §2.2）。
+ * 返回完整分页信封：``total`` 用于「共 N 篇」与末页判断。
+ */
 export function useDocuments(
   params: DocumentQuery = {},
-  options?: Partial<UseQueryOptions<DocumentSummary[]>>,
+  options?: Partial<UseQueryOptions<PageEnvelope<DocumentSummary>>>,
 ) {
-  const { query, fileType, status, page, pageSize } = params
-  return useQuery<DocumentSummary[]>({
-    queryKey: ['documents', query, fileType, status, page, pageSize],
+  const { query, fileType, status, page, pageSize, order } = params
+  return useQuery<PageEnvelope<DocumentSummary>>({
+    queryKey: ['documents', query, fileType, status, page, pageSize, order],
     ...options,
     queryFn: async () => {
-      if (API_MODE === 'mock') return []
+      const empty: PageEnvelope<DocumentSummary> = {
+        items: [],
+        total: 0,
+        page: page ?? 1,
+        page_size: pageSize ?? 10,
+      }
+      if (API_MODE === 'mock') return empty
       const res = await request<PageEnvelope<DocumentSummary>>('/documents', {
-        query: { query, file_type: fileType, status, page, page_size: pageSize },
+        query: { query, file_type: fileType, status, page, page_size: pageSize, order },
       })
-      return res.items
+      return {
+        items: res.items ?? [],
+        total: res.total ?? (res.items?.length ?? 0),
+        page: res.page ?? page ?? 1,
+        page_size: res.page_size ?? pageSize ?? 10,
+      }
     },
   })
 }
@@ -136,6 +155,44 @@ export function useConversations(params: ConversationQuery = {}) {
         doc_names: c.doc_names ?? [],
         badges: c.badges ?? [],
       }))
+    },
+  })
+}
+
+/** 会话详情（Y-01 历史回读）：GET /api/conversations/{id} */
+export function useConversationDetail(id: string | null | undefined) {
+  return useQuery<ConversationDetail>({
+    queryKey: ['conversations', 'detail', id],
+    enabled: !!id,
+    queryFn: async () => {
+      if (API_MODE === 'mock') throw new Error('未连接后端：会话详情不可用')
+      const res = await request<ConversationDetail>(`/conversations/${id}`)
+      return { ...res, messages: res.messages ?? [] }
+    },
+  })
+}
+
+/** 单条对比记录详情（P-08 历史回读）：GET /api/compare/{id} */
+export function useCompareById(id: string | null | undefined) {
+  return useQuery<ComparisonResult & { id?: string; created_at?: string }>({
+    queryKey: ['compare', 'detail', id],
+    enabled: !!id,
+    queryFn: async () => {
+      if (API_MODE === 'mock') throw new Error('未连接后端：对比记录不可用')
+      return request<ComparisonResult & { id?: string; created_at?: string }>(`/compare/${id}`)
+    },
+  })
+}
+
+/** ⌘K 快速搜索（G-02）：GET /api/search/quick */
+export function useQuickSearch(query: string, enabled = true) {
+  return useQuery<QuickSearchResult>({
+    queryKey: ['search', 'quick', query],
+    enabled,
+    staleTime: 5_000,
+    queryFn: async () => {
+      if (API_MODE === 'mock') return { items: [], total: 0 }
+      return request<QuickSearchResult>('/search/quick', { query: { q: query, limit: 12 } })
     },
   })
 }
@@ -233,19 +290,7 @@ export function useFeasibilityMatrix() {
   })
 }
 
-/** 浏览器触发文件下载（objectURL 一次性回收） */
-function triggerDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-/** 统一导出：问答 / 对比结果打包为 md / json / pdf 文件流并落盘 */
+/** 统一导出：问答 / 对比 / 章节 / 文档打包为 md / json / pdf 文件流并落盘 */
 export async function exportRecord(payload: ExportPayload): Promise<void> {
   const { blob, filename } = await requestBlob('/export', {
     method: 'POST',

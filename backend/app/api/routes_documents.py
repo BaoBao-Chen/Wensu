@@ -37,6 +37,29 @@ _PARSER_BY_TYPE = {
     "docx": "python-docx@1.1.2",
 }
 
+# 原始文件回传的媒体类型：给对正确的 Content-Type，浏览器才会内联渲染
+# （PDF 阅读器、docx 交给 Office/预览器），而不是一律当附件下载。
+_MEDIA_BY_SUFFIX = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".md": "text/markdown; charset=utf-8",
+    ".markdown": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+}
+
+
+def _media_type_for(filename: str, file_type: Optional[str] = None) -> str:
+    """按扩展名（优先）与注册表 file_type（回退）推断媒体类型"""
+    suffix = Path(filename or "").suffix.lower()
+    if suffix in _MEDIA_BY_SUFFIX:
+        return _MEDIA_BY_SUFFIX[suffix]
+    ft = (file_type or "").lower().lstrip(".")
+    if ft:
+        return _MEDIA_BY_SUFFIX.get(f".{ft}", "application/octet-stream")
+    return "application/octet-stream"
+
 
 def safe_upload_name(raw_name: Optional[str]) -> str:
     """把上传文件名收敛成"纯文件名"，挡住路径穿越
@@ -708,13 +731,13 @@ def get_document_file(
         return StreamingResponse(
             _iter_file(),
             status_code=206,
-            media_type="application/octet-stream",
+            media_type=_media_type_for(target.name, row["file_type"]),
             headers=headers,
         )
 
     return FileResponse(
         target,
-        media_type="application/octet-stream",
+        media_type=_media_type_for(target.name, row["file_type"]),
         headers=base_headers,
         content_disposition_type="inline",
     )

@@ -112,10 +112,16 @@ export async function requestBlob(
   options: RequestOptions = {},
 ): Promise<{ blob: Blob; filename: string }> {
   let res: Response
+  // 有 body 且调用方没显式给 Content-Type 时补 JSON 头：
+  // 否则 FastAPI 会把 JSON 字符串当原始字符串，返回 422 model_attributes_type
+  const headers: Record<string, string> = { ...(options.headers ?? {}) }
+  if (options.body !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) {
+    headers['Content-Type'] = 'application/json; charset=utf-8'
+  }
   try {
     res = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
       method: options.method ?? 'POST',
-      headers: options.headers ?? {},
+      headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     })
   } catch (err) {

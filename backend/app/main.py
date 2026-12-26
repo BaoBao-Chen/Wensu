@@ -19,6 +19,7 @@ from app.api import (
     routes_health,
     routes_knowledge,
     routes_ocr,
+    routes_search,
     routes_stats,
     routes_summaries,
 )
@@ -94,6 +95,7 @@ app.include_router(routes_feasibility.router)
 app.include_router(routes_conversations.router)
 app.include_router(routes_export.router)
 app.include_router(routes_stats.router)
+app.include_router(routes_search.router)
 
 
 @app.exception_handler(EmbeddingDimensionMismatchError)

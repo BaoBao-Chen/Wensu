@@ -10,6 +10,8 @@ export interface HealthInfo {
   chunk_strategy: string
   rerank_enabled: boolean
   rerank_threshold: number | null
+  /** 单文件上传体积上限（MB），前端文案与校验以此为准 */
+  max_upload_size_mb?: number
 }
 
 /** GET /api/stats/overview — 首页四个统计块 + 最近解析 */
@@ -55,7 +57,12 @@ export interface DocumentSummary {
   uploaded_at: string
   indexed_at: string | null
   error: string | null
+  /** 文档分类（主文档 / 对比对象 / 参考文献）；未设置为 null */
+  category?: DocCategory | null
 }
+
+/** 文档分类（L-17）：后端 documents.category 列 */
+export type DocCategory = 'primary' | 'compare' | 'reference'
 
 /** 分页响应包络（契约 §0） */
 export interface PageEnvelope<T> {
@@ -143,19 +150,42 @@ export interface RetrievalStep {
   status: 'done' | 'skipped' | 'running'
 }
 
-/** SSE event: retrieval — 召回 / 重排指标（已有） */
+/** SSE event: retrieval — 召回 / 重排指标（字段与后端 rag_engine 的 metric 字典一致） */
 export interface RetrievalInfo {
-  recalled: number
-  reranked: number
-  threshold: number
+  /** 向量召回候选数 */
+  candidates: number
+  /** 重排后保留的证据条数 */
+  kept: number
+  /** 证据门槛（evidence_min_score） */
+  gate_threshold: number | null
+  /** 命中证据的最高分 */
+  evidence_max_score: number | null
+  /** 是否通过证据门槛 */
+  evidence_passed: boolean
+  /** 无证据拒答 */
+  no_evidence?: boolean
+  rerank_model?: string
+  rerank_degraded?: boolean
+  rerank_reason?: string
+  rerank_latency_ms?: number | null
+  recall_latency_ms?: number | null
+  /** 得分四桶分布（后端按候选分数分箱统计，缺省时前端不渲染该块） */
+  score_buckets?: { label: string; count: number }[]
+  /** 跨文档通道命中信息（对比/多文档场景才出现） */
+  cross_doc?: boolean
+  cross_doc_groups?: Record<string, number>
 }
 
-/** SSE event: verification — 校验结果 + 拒答原因 */
+/** SSE event: verification — 校验结果 + 拒答原因 + 支撑率 */
 export interface Verification {
   passed: boolean
-  /** 后端契约字段：在引用片段中找不到出处的论断（数字等）清单 */
+  /** 在引用片段中找不到出处的论断（数字等）清单 */
   unsupported_claims?: string[]
   refused_by: string | null
+  /** 逐句支撑率（[0,1]）；后端未计算时为 undefined */
+  support_score?: number | null
+  supported_claim_ratio?: number | null
+  unsupported_sentences?: string[]
 }
 
 /** GET /api/conversations 列表项（后端列表项含 id/title/pinned/updated_at；message_count/doc_names/badges 为契约扩展字段，未返回时为 null/空） */
@@ -164,10 +194,58 @@ export interface ConversationSummary {
   title: string
   first_question: string
   message_count: number | null
+  /** 该会话累计引用片段数（后端聚合 messages.citations_json） */
+  citation_count?: number | null
   pinned: boolean
   updated_at: string
   doc_names: string[]
   badges: string[]
+}
+
+/** 会话详情里的一条消息（GET /api/conversations/{id}） */
+export interface ConversationMessage {
+  id: string
+  conversation_id?: string
+  turn_index: number
+  role: 'user' | 'assistant'
+  content: string
+  citations: Citation[]
+  retrieval?: RetrievalInfo | null
+  verification?: Verification | null
+  model?: string | null
+  no_context?: boolean
+  latency_ms?: number | null
+  feedback?: number
+  created_at: string
+}
+
+/** 会话详情（GET /api/conversations/{id}） */
+export interface ConversationDetail {
+  conversation_id: string
+  title: string
+  pinned: boolean
+  updated_at: string
+  collection?: string
+  messages: ConversationMessage[]
+}
+
+/** 问答的一轮（turns 模型：C-01/C-02 与 Y-01 共用） */
+export interface ChatTurn {
+  index: number
+  question: string
+  answer: string
+  steps: RetrievalStep[]
+  citations: Citation[]
+  retrieval: RetrievalInfo | null
+  verification: Verification | null
+  /** 后端落库的 assistant message id（C-05 反馈要用） */
+  messageId: string | null
+  status: 'streaming' | 'done' | 'error' | 'refused' | 'stopped'
+  error?: string | null
+  /** 本轮反馈：1 赞同 / -1 反对 / 0 未评价 */
+  feedback?: number
+  /** 是否来自历史回填（历史态不渲染 7 步卡，因为 steps 未落库） */
+  fromHistory?: boolean
 }
 
 /** POST /api/compare 响应（契约 §5.1；alignment_score/difference_cards 为扩展字段，后端未返回时缺省） */
@@ -250,13 +328,23 @@ export interface CompareDocDetail {
   evidences: CompareEvidence[]
 }
 
-/** POST /api/compare/detail 响应：逐文档证据 + 摘要 + 差异点 */
+/** POST /api/compare/detail 响应：逐文档证据 + 摘要 + 差异点 + 矩阵 + 对齐度 */
 export interface CompareDetailResult {
   question: string
   collection: string
   docs: CompareDocDetail[]
   conclusion: string
   differences: string[]
+  /** 维度对齐表（P-03）：阶段 2 产出的 AlignedRow 透出，6 行 × N 列 */
+  matrix?: ComparisonMatrixRow[]
+  /** 方法差异 / 指标口径 / 可复用 三类卡片（P-04） */
+  difference_cards?: DifferenceCard[]
+  /** 维度对齐度（P-05，后端计算） */
+  alignment?: AlignmentScore | null
+  /** 本次对比实际使用的维度 */
+  dimensions?: string[]
+  /** 落库后的对比 id（P-08） */
+  comparison_id?: string | null
 }
 
 /** POST /api/compare/feasibility — 可比性三信号分量（契约 §5.3） */
@@ -417,13 +505,97 @@ export interface ExportCitationPayload {
   score?: number | null
 }
 
-/** POST /api/export — 导出请求体（问答 / 对比统一打包） */
+/** POST /api/export — 导出请求体（问答 / 对比 / 章节 / 文档 统一打包） */
 export interface ExportPayload {
-  kind: 'qa' | 'compare'
+  kind: 'qa' | 'compare' | 'chapter' | 'document'
   format: 'md' | 'json' | 'pdf'
   title?: string | null
   question: string
   answer: string
   citations: ExportCitationPayload[]
   comparison?: { conclusion: string; differences: string[]; docs?: unknown[] } | null
+  /** kind=chapter / document 时定位目标 */
+  doc_id?: string | null
+  section_id?: string | null
+  /** 章节/文档导出的范围：chapter = 单章，document = 全文摘要 + 章节清单 */
+  scope?: 'chapter' | 'document' | null
+}
+
+/** 维度对齐度（P-05，全部由后端计算；分项缺失时为 null，前端显示「—」） */
+export interface AlignmentScore {
+  /** 加权总体分（[0,1]）；全部信号缺失时为 null */
+  overall: number | null
+  components: {
+    /** 方法重合 */
+    method: number | null
+    /** 术语一致 */
+    terminology: number | null
+    /** 指标可比 */
+    metric: number | null
+    /** 结论互证 */
+    conclusion: number | null
+  }
+  /** 实际参与加权的分项权重（缺失分项已重归一化） */
+  weights?: Record<string, number>
+}
+
+/** 会话打包导出请求体（E-06，POST /api/export/conversations） */
+export interface ConversationExportRequest {
+  scope: 'current' | 'selected' | 'all'
+  conversation_ids: string[]
+  format: 'json' | 'markdown' | 'pdf'
+  include: {
+    citations: boolean
+    retrieval: boolean
+    verification: boolean
+    metadata: boolean
+  }
+  filter?: { from: string | null; to: string | null; query: string | null }
+}
+
+/** 消息反馈（C-05，POST /api/messages/{id}/feedback） */
+export interface MessageFeedbackResult {
+  message_id: string
+  feedback: number
+  updated_at?: string | null
+}
+
+/** 历史批量操作（Y-06，POST /api/conversations/batch） */
+export interface BatchConversationsResult {
+  action: 'delete' | 'pin' | 'unpin'
+  affected: number
+  ids: string[]
+}
+
+/** 文档重建索引（L-08 补后端，POST /api/documents/rebuild-index） */
+export interface RebuildIndexResult {
+  job_id: string
+  status: string
+  documents: number
+}
+
+/** 文档重命名 / 分类（L-18、L-17，PATCH /api/documents/{id}） */
+export interface DocumentPatchRequest {
+  title?: string
+  category?: DocCategory | null
+}
+
+/** 视图偏好（网格 / 列表切换，服务端持久化） */
+export interface ViewPreference {
+  view: 'grid' | 'list'
+}
+
+/** 命令面板搜索结果（⌘K，GET /api/search/quick） */
+export interface QuickSearchItem {
+  type: 'document' | 'conversation' | 'page'
+  id: string
+  title: string
+  subtitle: string
+  /** 文档搜索结果可直接定位到的章节 */
+  section_id?: string | null
+}
+
+export interface QuickSearchResult {
+  items: QuickSearchItem[]
+  total: number
 }

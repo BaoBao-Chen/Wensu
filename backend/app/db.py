@@ -26,7 +26,7 @@ from typing import Iterator, List, Optional
 from app.config import get_settings
 from app.utils.logger import logger
 
-SCHEMA_VERSION = "3.2"
+SCHEMA_VERSION = "3.4"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -263,6 +263,18 @@ def _migrate(conn: sqlite3.Connection) -> List[str]:
             "ON conversations(session_key, updated_at DESC)"
         )
         applied.append("conversations.session_key")
+
+    # 3.4：documents 增加 category（主文档 / 对比对象 / 参考文献）
+    doc_cols = _columns(conn, "documents")
+    if doc_cols and "category" not in doc_cols:
+        conn.execute("ALTER TABLE documents ADD COLUMN category TEXT")
+        applied.append("documents.category")
+
+    # 3.4：messages 增加 feedback_at（赞同/反对的最近操作时间，撤销时清空）
+    msg_cols = _columns(conn, "messages")
+    if msg_cols and "feedback_at" not in msg_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN feedback_at TEXT")
+        applied.append("messages.feedback_at")
 
     return applied
 
