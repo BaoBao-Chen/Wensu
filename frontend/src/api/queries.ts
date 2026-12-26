@@ -1,43 +1,51 @@
-import { useQuery, useMutation, type UseQueryOptions } from '@tanstack/react-query'
-import { API_BASE, API_MODE, request, requestBlob } from './http'
-import { postStream, type SseFrame, type StreamHandlers } from './sse'
-import { delay, startMockStream } from './mock'
 import {
-  MOCK_CHAPTERS,
-  MOCK_CONVERSATIONS,
-  MOCK_DOCUMENTS,
-  MOCK_FEASIBILITY_NEGATIVE,
-  MOCK_FEASIBILITY_POSITIVE,
-  MOCK_RECENT,
-  MOCK_STATS,
-} from './mock/data'
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryOptions,
+} from '@tanstack/react-query'
+import { API_BASE, API_MODE, request, requestBlob, requestFormData } from './http'
+import { getStream, postStream, type StreamHandlers } from './sse'
+import { startMockStream } from './mock'
+import { normalizeChapterTree, type RawChapter } from '@/lib/chapters'
 import type {
-  Chapter,
+  ChapterNode,
   ComparisonResult,
   CompareDetailResult,
   CompareSummary,
   ConversationSummary,
+  DeleteDocumentResult,
   DocumentSummary,
   ExportPayload,
   FeasibilityResult,
   HealthInfo,
+  JobHandle,
   PageEnvelope,
   StatsOverview,
 } from './types'
 
-/** 健康检查（mock 给一份演示配置，不含密钥） */
+/** mock 模式占位：统计缺省为空态，不编造文档数 / 片段数 */
+const EMPTY_STATS: StatsOverview = {
+  documents: 0,
+  chapters: 0,
+  chunks: 0,
+  unsupported_claims: 0,
+  citation_coverage: null,
+  recent_documents: [],
+}
+
+/** 健康检查 */
 export function useHealth() {
   return useQuery<HealthInfo>({
     queryKey: ['health'],
     queryFn: async () => {
       if (API_MODE === 'mock') {
-        await delay(60)
         return {
-          model: 'bge-m3',
-          dimension: 1024,
-          chunk_strategy: 'section_tree_v2',
-          rerank_enabled: true,
-          rerank_threshold: 0.82,
+          model: '—',
+          dimension: 0,
+          chunk_strategy: '—',
+          rerank_enabled: false,
+          rerank_threshold: null,
         }
       }
       return request<HealthInfo>('/health')
@@ -50,10 +58,7 @@ export function useStats() {
   return useQuery<StatsOverview>({
     queryKey: ['stats', 'overview'],
     queryFn: async () => {
-      if (API_MODE === 'mock') {
-        await delay(80)
-        return { ...MOCK_STATS, recent_documents: MOCK_RECENT }
-      }
+      if (API_MODE === 'mock') return EMPTY_STATS
       return request<StatsOverview>('/stats/overview')
     },
   })
@@ -68,16 +73,16 @@ export interface DocumentQuery {
 }
 
 /** 文档库列表（筛选 / 搜索 / 分页由后端处理，契约 §2.2） */
-export function useDocuments(params: DocumentQuery = {}, options?: Partial<UseQueryOptions<DocumentSummary[]>>) {
+export function useDocuments(
+  params: DocumentQuery = {},
+  options?: Partial<UseQueryOptions<DocumentSummary[]>>,
+) {
   const { query, fileType, status, page, pageSize } = params
   return useQuery<DocumentSummary[]>({
     queryKey: ['documents', query, fileType, status, page, pageSize],
     ...options,
     queryFn: async () => {
-      if (API_MODE === 'mock') {
-        await delay(100)
-        return MOCK_DOCUMENTS
-      }
+      if (API_MODE === 'mock') return []
       const res = await request<PageEnvelope<DocumentSummary>>('/documents', {
         query: { query, file_type: fileType, status, page, page_size: pageSize },
       })
@@ -86,18 +91,15 @@ export function useDocuments(params: DocumentQuery = {}, options?: Partial<UseQu
   })
 }
 
-/** 文档章节树 */
+/** 文档章节树（契约 §2.4：parent_id / children 层级） */
 export function useChapters(docId: string | null) {
-  return useQuery<Chapter[]>({
+  return useQuery<ChapterNode[]>({
     queryKey: ['chapters', docId],
     enabled: !!docId,
     queryFn: async () => {
-      if (API_MODE === 'mock') {
-        await delay(80)
-        return MOCK_CHAPTERS
-      }
-      const res = await request<{ items: Chapter[] }>(`/documents/${docId}/chapters`)
-      return res.items
+      if (API_MODE === 'mock') return []
+      const res = await request<{ items: RawChapter[] }>(`/documents/${docId}/chapters`)
+      return normalizeChapterTree(res.items)
     },
   })
 }
@@ -115,10 +117,7 @@ export function useConversations(params: ConversationQuery = {}) {
   return useQuery<ConversationSummary[]>({
     queryKey: ['conversations', query, page, pageSize, pinned],
     queryFn: async () => {
-      if (API_MODE === 'mock') {
-        await delay(90)
-        return MOCK_CONVERSATIONS
-      }
+      if (API_MODE === 'mock') return []
       const res = await request<PageEnvelope<ConversationSummary>>('/conversations', {
         query: { query, page, page_size: pageSize, pinned },
       })
@@ -158,7 +157,7 @@ export function useCompareMutation() {
     { docIds: string[]; dimensions?: string[]; question?: string }
   >({
     mutationFn: async ({ docIds, dimensions, question }) => {
-      if (API_MODE === 'mock') throw new Error('mock 模式下对比接口未启用')
+      if (API_MODE === 'mock') throw new Error('未连接后端：对比接口未启用')
       return request<ComparisonResult>('/compare', {
         method: 'POST',
         body: { doc_ids: docIds, dimensions, question },
@@ -175,7 +174,7 @@ export function useCompareDetail() {
     { docIds: string[]; question?: string }
   >({
     mutationFn: async ({ docIds, question }) => {
-      if (API_MODE === 'mock') throw new Error('mock 模式下对比详情接口未启用')
+      if (API_MODE === 'mock') throw new Error('未连接后端：对比详情接口未启用')
       return request<CompareDetailResult>('/compare/detail', {
         method: 'POST',
         body: { doc_ids: docIds, question },
@@ -191,9 +190,6 @@ export interface FeasibilityInput {
   nonce: number
 }
 
-/** mock 模式下的负样本配对（顺序无关）；其余配对走正样本 */
-const MOCK_NEGATIVE_PAIR = ['doc_01', 'doc_03'].sort().join('|')
-
 /**
  * 可比性预检（POST /api/compare/feasibility，契约 §5.3）。
  * 只有 feasible=true 才继续调详情；feasible=false 由前端展示拒绝态。
@@ -206,11 +202,7 @@ export function useCompareFeasibility(
     queryKey: ['compare', 'feasibility', input?.leftDocId, input?.rightDocId, input?.nonce],
     enabled: input != null && (options?.enabled ?? true),
     queryFn: async () => {
-      if (API_MODE === 'mock') {
-        await delay(120)
-        const pair = [input!.leftDocId, input!.rightDocId].sort().join('|')
-        return pair === MOCK_NEGATIVE_PAIR ? MOCK_FEASIBILITY_NEGATIVE : MOCK_FEASIBILITY_POSITIVE
-      }
+      if (API_MODE === 'mock') throw new Error('未连接后端：可比性预检未启用')
       return request<FeasibilityResult>('/compare/feasibility', {
         method: 'POST',
         body: { left_doc_id: input!.leftDocId, right_doc_id: input!.rightDocId },
@@ -240,7 +232,7 @@ export async function exportRecord(payload: ExportPayload): Promise<void> {
   triggerDownload(blob, filename)
 }
 
-/** 流式问答入口：mock 走本地事件流，real 走 POST /api/chat/stream（契约 §3.2） */
+/** 流式问答入口：mock 走空占位桩，real 走 POST /api/chat/stream（契约 §3.2） */
 export function startChatStream(
   body: {
     question: string
@@ -256,4 +248,75 @@ export function startChatStream(
   return postStream(`${API_BASE}/chat/stream`, body, handlers)
 }
 
-export type { SseFrame }
+/** 把后端任务句柄响应归一化为前端 JobHandle（兼容 tasks 数组 / 单对象两种形态） */
+function normalizeJobHandles(json: unknown): JobHandle[] {
+  const obj = (json ?? {}) as Record<string, unknown>
+  const tasks = Array.isArray(obj.tasks) ? obj.tasks : Array.isArray(obj.jobs) ? obj.jobs : null
+  if (Array.isArray(tasks)) {
+    return tasks.map((t) => {
+      const x = (t ?? {}) as Record<string, unknown>
+      return {
+        job_id: String(x.job_id ?? x.task_id ?? ''),
+        doc_id: (x.doc_id as string) ?? null,
+        status: String(x.status ?? 'pending'),
+        filename: (x.filename as string) ?? null,
+        error: (x.error as string) ?? null,
+      }
+    })
+  }
+  return [
+    {
+      job_id: String(obj.job_id ?? ''),
+      doc_id: (obj.doc_id as string) ?? null,
+      status: String(obj.status ?? 'pending'),
+      filename: (obj.filename as string) ?? null,
+      error: (obj.error as string) ?? null,
+    },
+  ]
+}
+
+/**
+ * 异步上传文档（multipart，契约 §2.6）。
+ * 返回后端分配的任务句柄；进度由 streamDocumentJob 挂 SSE 流读取。
+ */
+export async function uploadDocuments(
+  files: File[],
+  collection?: string,
+): Promise<JobHandle[]> {
+  const form = new FormData()
+  for (const file of files) form.append('files', file)
+  if (collection) form.append('collection', collection)
+  const json = await requestFormData<unknown>('/documents/upload-async', form)
+  return normalizeJobHandles(json)
+}
+
+/** 挂接文档解析任务 SSE 流（GET /api/documents/jobs/{job_id}/stream） */
+export function streamDocumentJob(
+  jobId: string,
+  handlers: StreamHandlers,
+): { abort: () => void } {
+  if (API_MODE === 'mock') return startMockStream(handlers)
+  return getStream(`${API_BASE}/documents/jobs/${jobId}/stream`, handlers)
+}
+
+/** 重新解析指定文档（POST /api/documents/{doc_id}/reparse） */
+export function useReparseDocument() {
+  const queryClient = useQueryClient()
+  return useMutation<JobHandle, Error, { docId: string }>({
+    mutationFn: async ({ docId }) =>
+      request<JobHandle>(`/documents/${docId}/reparse`, { method: 'POST' }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['documents'] }),
+  })
+}
+
+/** 删除文档（DELETE /api/documents/{doc_id}）；成功后刷新列表 */
+export function useDeleteDocument() {
+  const queryClient = useQueryClient()
+  return useMutation<DeleteDocumentResult, Error, { docId: string }>({
+    mutationFn: async ({ docId }) =>
+      request<DeleteDocumentResult>(`/documents/${docId}`, { method: 'DELETE' }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['documents'] }),
+  })
+}
+
+export type { SseFrame } from './sse'

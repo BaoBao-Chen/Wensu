@@ -62,17 +62,51 @@ export interface PageEnvelope<T> {
   page_size: number
 }
 
-/** GET /api/documents/{doc_id}/chapters 章节项 */
-export interface Chapter {
+/**
+ * GET /api/documents/{doc_id}/chapters 章节树节点。
+ * 契约 §2.4：节点带 parent_id 与 children 构成层级；section_id 为节点主键，
+ * 后端个别字段可能以 id 返回，client 层做归一化（见 lib/chapters.ts）。
+ */
+export interface ChapterNode {
   section_id: string
+  /** 父节点主键；顶层节点为 null */
+  parent_id: string | null
   title: string
   level: number
-  page_start: number
-  page_end: number
-  char_count: number
+  page_start: number | null
+  page_end: number | null
+  char_count: number | null
   chunk_count: number
   has_summary: boolean
   summary: string | null
+  children: ChapterNode[]
+}
+
+/** 兼容旧引用：章节树节点 */
+export type Chapter = ChapterNode
+
+/** POST /api/documents/upload-async / reparse 返回的任务句柄（契约 §2.6） */
+export interface JobHandle {
+  job_id: string
+  doc_id: string | null
+  status: string
+  filename?: string | null
+  error?: string | null
+}
+
+/** DELETE /api/documents/{doc_id} 返回体（契约 §2.6） */
+export interface DeleteDocumentResult {
+  deleted: boolean
+  doc_id: string
+}
+
+/** SSE jobs/{job_id}/stream 进度帧载荷（stage|progress|done|error） */
+export interface JobProgressPayload {
+  stage?: string
+  progress?: number
+  message?: string
+  doc_id?: string
+  error?: string
 }
 
 /** Citation — 问答 / 总结 / 对比共用（契约 §3.3） */

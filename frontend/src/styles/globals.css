@@ -254,10 +254,23 @@ a {
   position: relative;
   cursor: pointer;
 }
-.chat-item span {
+.chat-item > span {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.chat-item .chat-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.chat-item .chat-time {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--ink-4);
+  font-size: 12px;
 }
 .chat-item:hover {
   background: rgba(33, 90, 89, 0.06);
@@ -287,6 +300,16 @@ a {
 }
 .chat-item.on .dot {
   background: var(--orange);
+}
+.side-empty {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--ink-4);
+}
+.cmp-empty {
+  font-size: 12px;
+  color: var(--ink-4);
+  padding: 8px 0;
 }
 .side-foot {
   border-top: 1px solid var(--line);
@@ -1613,6 +1636,29 @@ a {
   width: 30px;
   text-align: right;
 }
+.up .stage {
+  flex: 0 0 62px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.up.fail .nm {
+  color: var(--red);
+}
+.up-retry {
+  border: 0;
+  background: none;
+  color: var(--orange-d);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.doc-act .icon-btn.del.armed {
+  background: #fbeeea;
+  color: var(--red);
+}
 
 .toolbar {
   display: flex;
@@ -1870,6 +1916,34 @@ a {
 }
 .chap.on .sum {
   display: block;
+}
+.chap.tree {
+  grid-template-columns: 16px 24px 1fr auto;
+  gap: 7px;
+}
+.tree-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.tree-caret svg {
+  transition: transform 0.16s;
+}
+.tree-caret svg.closed {
+  transform: rotate(-90deg);
+}
+.tree-spacer {
+  width: 16px;
+}
+.chap.tree .nm {
+  cursor: pointer;
 }
 .sum-card {
   margin-top: 12px;

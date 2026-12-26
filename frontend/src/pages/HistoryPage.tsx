@@ -77,7 +77,7 @@ export function HistoryPage() {
           按文档筛选
         </button>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span style={{ fontSize: 11, color: 'var(--ink-4)' }}>共 {items?.length ?? 0} 条</span>
+          <span style={{ fontSize: 11, color: 'var(--ink-4)' }}>共 {items?.length ?? '—'} 条</span>
           <button className="btn sm">批量选择</button>
         </div>
       </div>

@@ -19,9 +19,9 @@ const FORMATS: Array<{
 ]
 
 const SCOPES: Array<{ id: Scope; label: string; hint: string }> = [
-  { id: 'current', label: '当前会话 · 第三章架构与用例一致性核查', hint: '12 条消息' },
-  { id: 'selected', label: '已勾选的 2 条会话', hint: '18 条消息' },
-  { id: 'all', label: '全部 24 条会话', hint: '约 4.2 MB' },
+  { id: 'current', label: '当前会话', hint: '本轮问答' },
+  { id: 'selected', label: '已勾选会话', hint: '待勾选' },
+  { id: 'all', label: '全部会话', hint: '全量导出' },
 ]
 
 const INCLUDE_ITEMS: Array<{ key: 'citations' | 'retrieval' | 'verification' | 'metadata'; label: string; hint?: string }> = [
@@ -125,7 +125,7 @@ export function ExportDialog() {
             <div className="m-preview">
               <div className="ph">导出目录预览</div>
               <div className="tree">
-                <div className="d">wensu_export_2026-12-25/</div>
+                <div className="d">wensu_export/</div>
                 <div>
                   ├─ <span className="idx">manifest.json</span> <span className="c">{'{v:3}'}</span>
                 </div>
@@ -139,26 +139,26 @@ export function ExportDialog() {
                   └─ <span className="d">chat_sessions/</span>
                 </div>
                 <div>
-                  &nbsp;&nbsp;&nbsp;├─ <span className="f">1e1c82d5….json</span>
+                  &nbsp;&nbsp;&nbsp;├─ <span className="f">session-1.json</span>
                 </div>
                 <div>
-                  &nbsp;&nbsp;&nbsp;│&nbsp;&nbsp;<span className="c">12 条 · 思考链</span>
+                  &nbsp;&nbsp;&nbsp;│&nbsp;&nbsp;<span className="c">思考链与引用</span>
                 </div>
                 <div>
-                  &nbsp;&nbsp;&nbsp;│&nbsp;&nbsp;<span className="c">4 处引用</span>
+                  &nbsp;&nbsp;&nbsp;│&nbsp;&nbsp;<span className="c">含引用片段</span>
                 </div>
                 <div>
-                  &nbsp;&nbsp;&nbsp;└─ <span className="f">60353fec….json</span>
+                  &nbsp;&nbsp;&nbsp;└─ <span className="f">session-2.json</span>
                 </div>
                 <div>
-                  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span className="c">2 条 · 无引用</span>
+                  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span className="c">无引用片段</span>
                 </div>
               </div>
               <div style={{ borderTop: '1px solid rgba(255,255,255,.12)', margin: '12px 0 10px' }} />
               <div style={{ fontSize: '10.5px', color: 'rgba(220,232,230,.55)', lineHeight: 1.8 }}>
-                文件名：<span style={{ color: '#EAD9AE', fontFamily: 'var(--mono)', fontSize: '10px' }}>wensu_export_2026-12-25.zip</span>
+                文件名：<span style={{ color: '#EAD9AE', fontFamily: 'var(--mono)', fontSize: '10px' }}>wensu_export.zip</span>
                 <br />
-                预计大小 4.2 MB · 24 条会话
+                导出范围与条数以实际数据为准
               </div>
             </div>
           </div>

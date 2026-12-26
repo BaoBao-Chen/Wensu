@@ -5,7 +5,7 @@ import { useUiStore } from '@/store/uiStore'
 
 const TITLES: Array<{ match: RegExp; title: string }> = [
   { match: /^\/$/, title: '新建问答' },
-  { match: /^\/chat\//, title: '第三章架构与用例一致性核查' },
+  { match: /^\/chat\//, title: '问答' },
   { match: /^\/library/, title: '文档库' },
   { match: /^\/compare/, title: '跨文档对比' },
   { match: /^\/history/, title: '问答历史' },
@@ -19,7 +19,7 @@ export function Topbar() {
   const setExportOpen = useUiStore((s) => s.setExportOpen)
 
   const title = TITLES.find((t) => t.match.test(location.pathname))?.title ?? '新建问答'
-  const chunks = stats?.chunks.toLocaleString('en-US') ?? '3,204'
+  const chunks = stats?.chunks != null ? stats.chunks.toLocaleString('en-US') : '—'
   const coverage =
     stats?.citation_coverage == null ? '—' : `${Math.round(stats.citation_coverage * 100)}%`
 
@@ -29,11 +29,11 @@ export function Topbar() {
       <div className="tb-meta">
         <span className="tb-sep" />
         <span>
-          文档 <em>{stats?.documents ?? 12}</em>
+          文档 <em>{stats?.documents ?? '—'}</em>
         </span>
         <span>·</span>
         <span>
-          命中片段 <em>{chunks}</em>
+          向量片段 <em>{chunks}</em>
         </span>
         <span>·</span>
         <span>

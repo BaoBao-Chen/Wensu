@@ -16,7 +16,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { useCompareDetail, useCompareFeasibility, useDocuments, exportRecord } from '@/api/queries'
-import { API_BASE, API_MODE } from '@/api/http'
+import { API_BASE } from '@/api/http'
 import type { CompareEvidence, CompareDetailResult, ExportPayload, FeasibilityResult } from '@/api/types'
 import {
   canProceedDetail,
@@ -219,6 +219,7 @@ export function ComparePage() {
       </div>
 
       <div className="cmp-picker">
+        {(docs ?? []).length === 0 && <span className="cmp-empty">暂无可选文档</span>}
         {(docs ?? []).map((p) => {
           const on = pickIds.includes(p.doc_id)
           return (
@@ -263,13 +264,11 @@ export function ComparePage() {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '6px 0 16px' }}>
         <span className="stage-badge">
-          {API_MODE === 'mock'
-            ? 'Mock 模式 · 未接真实对比'
-            : hasResult
-              ? `命中片段 ${detail!.docs.reduce((n, d) => n + d.evidence_count, 0)} 段`
-              : refused
-                ? '未通过可比性预检'
-                : '对比结果待后端返回'}
+          {hasResult
+            ? `命中片段 ${detail!.docs.reduce((n, d) => n + d.evidence_count, 0)} 段`
+            : refused
+              ? '未通过可比性预检'
+              : '对比结果待后端返回'}
         </span>
         {!hasResult && (
           <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>

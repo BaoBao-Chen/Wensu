@@ -17,11 +17,8 @@ import {
 import { startChatStream } from '@/api/queries'
 import type { Citation, RetrievalStep, Verification } from '@/api/types'
 import { useUiStore } from '@/store/uiStore'
-import { DEMO_QUESTION } from '@/api/mock/answer'
 import MarkdownAnswer from '@/components/MarkdownAnswer'
 import { SourcePanel } from '@/components/SourcePanel'
-
-const SCOPE_DOCS = ['化工仿真系统的研究与开发', '传染病模型的稳定性分析', '64路厚膜混合集成开关模块的研制']
 
 function formatSeconds(ms: number | null): string {
   return ms == null ? '—' : `${(ms / 1000).toFixed(1)}s`
@@ -44,7 +41,7 @@ export function ChatPage() {
 
   const [searchParams] = useSearchParams()
   const qParam = searchParams.get('q') ?? ''
-  const effectiveQuestion = question || qParam || DEMO_QUESTION
+  const effectiveQuestion = question || qParam
 
   const [thinkOpen, setThinkOpen] = useState(true)
   const [follow, setFollow] = useState('')
@@ -53,6 +50,10 @@ export function ChatPage() {
   useEffect(() => {
     if (startedRef.current) return
     startedRef.current = true
+    if (!effectiveQuestion) {
+      store.setStreamDone(true)
+      return
+    }
     store.setStreaming(true)
 
     const client = startChatStream(
@@ -120,8 +121,7 @@ export function ChatPage() {
     store.setSourcePanelOpen(true)
   }
 
-  const scopeDocs =
-    citations.length > 0 ? [...new Set(citations.map((c) => c.doc_name))] : SCOPE_DOCS
+  const scopeDocs = [...new Set(citations.map((c) => c.doc_name))]
 
   const totalMs = steps.reduce((sum, s) => sum + (s.elapsed_ms ?? 0), 0)
   const totalSeconds = (totalMs / 1000).toFixed(1)
@@ -134,11 +134,11 @@ export function ChatPage() {
             <div className="msg-user">
               <div className="bubble">
                 {effectiveQuestion}
-                <div className="bt">
-                  <span>已选 4 篇文档</span>
-                  <span>·</span>
-                  <span>10:42</span>
-                </div>
+                {scopeDocs.length > 0 && (
+                  <div className="bt">
+                    <span>{scopeDocs.length} 篇关联文档</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -158,10 +158,12 @@ export function ChatPage() {
                 </div>
                 <div className="ai-name">文溯</div>
                 <div className="ai-badges">
-                  <span className="pill jade">
-                    <ShieldCheck size={11} />
-                    引用覆盖 100%
-                  </span>
+                  {verification && !verification.refused_by && (
+                    <span className="pill jade">
+                      <ShieldCheck size={11} />
+                      论断均对应原文
+                    </span>
+                  )}
                   <span className="pill gray">{citations.length} 段原文</span>
                 </div>
               </div>

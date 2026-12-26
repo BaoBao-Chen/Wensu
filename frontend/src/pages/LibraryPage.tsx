@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen,
+  ChevronDown,
   Columns2,
   Download,
   File,
@@ -13,26 +15,34 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { useChapters, useDocuments, useStats } from '@/api/queries'
+import {
+  streamDocumentJob,
+  uploadDocuments,
+  useChapters,
+  useDeleteDocument,
+  useDocuments,
+  useReparseDocument,
+  useStats,
+} from '@/api/queries'
+import { API_BASE } from '@/api/http'
 import { useUiStore } from '@/store/uiStore'
-import { API_MODE } from '@/api/http'
-import type { DocumentSummary, DocStatus } from '@/api/types'
+import type { ChapterNode, DocumentSummary, DocStatus } from '@/api/types'
 import { formatRelativeTime } from '@/lib/utils'
-
-/** 附加标签 / 相对时间仅用于 mock 演示；真实接口字段缺口见 docs/frontend-scaffold.md */
-const EXTRA_TAGS: Record<string, string[]> = {
-  doc_01: ['主文档', '含 18 张图表'],
-  doc_02: ['对比文献'],
-  doc_03: ['参考文献'],
-  doc_04: ['页眉页脚剔除'],
-  doc_05: ['中文学位论文'],
-}
-
-const UPLOADS = [
-  { name: '外语学习倦怠与人格特征的相关性研究_彭晓红.pdf', pc: '78%', w: '78%', orange: true },
-  { name: '英语专业本科毕业论文文献综述体裁分析_张雅珺.pdf', pc: '完成', w: '100%', orange: false },
-  { name: '论微信对大学生思想政治教育的影响研究_李海清.pdf', pc: '34%', w: '34%', orange: false },
-]
+import { flattenTree, findChapter, chapterId } from '@/lib/chapters'
+import {
+  createJobState,
+  reduceJobEvent,
+  resetForRetry,
+  stageLabel,
+  type JobState,
+} from '@/lib/uploadJob'
+import {
+  armDelete,
+  canConfirmDelete,
+  clearDelete,
+  DELETE_ARM_TTL,
+  type DeleteArm,
+} from '@/lib/docActions'
 
 const SEGS: { label: string; status: DocStatus | undefined }[] = [
   { label: '全部', status: undefined },
@@ -69,6 +79,7 @@ function isInFlight(doc: DocumentSummary | undefined): boolean {
 }
 
 export function LibraryPage() {
+  const queryClient = useQueryClient()
   const [seg, setSeg] = useState(0)
   const [keyword, setKeyword] = useState('')
   const selectedDocId = useUiStore((s) => s.selectedDocId)
@@ -81,9 +92,17 @@ export function LibraryPage() {
   })
   const { data: stats } = useStats()
   const { data: chapters } = useChapters(selectedDocId)
+  const deleteMutation = useDeleteDocument()
+  const reparseMutation = useReparseDocument()
+
+  const [jobs, setJobs] = useState<JobState[]>([])
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [activeChapterId, setActiveChapterId] = useState<string | null>(null)
+  const [arm, setArm] = useState<DeleteArm>(clearDelete())
+  const fileRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<Map<string, { abort: () => void }>>(new Map())
 
   const selected = docs?.find((d) => d.doc_id === selectedDocId)
-  const activeChapter = chapters?.find((c) => c.section_id === 'ch3')
   const ocrPending = isOcrPending(selected)
   const inFlight = isInFlight(selected)
 
@@ -94,12 +113,141 @@ export function LibraryPage() {
     selectDoc(firstIndexed.doc_id)
   }, [docs, selected, selectDoc])
 
-  const indexedCount = docs?.filter((d) => d.status === 'indexed').length ?? 0
+  // 卸载时中断未结束的任务流
+  useEffect(() => {
+    const aborts = abortRef.current
+    return () => {
+      aborts.forEach((client) => client.abort())
+      aborts.clear()
+    }
+  }, [])
 
-  const extraTags = useMemo(
-    () => (API_MODE === 'mock' ? EXTRA_TAGS : {}),
-    [],
-  )
+  const attachJobStream = (jobId: string) => {
+    const client = streamDocumentJob(jobId, {
+      onEvent: (frame) => {
+        setJobs((prev) => prev.map((j) => (j.jobId === jobId ? reduceJobEvent(j, frame) : j)))
+        if (frame.event === 'done' || frame.event === 'error') {
+          void queryClient.invalidateQueries({ queryKey: ['documents'] })
+        }
+      },
+      onError: (err) =>
+        setJobs((prev) =>
+          prev.map((j) =>
+            j.jobId === jobId
+              ? { ...j, phase: 'failed', error: err instanceof Error ? err.message : '任务读取失败' }
+              : j,
+          ),
+        ),
+    })
+    abortRef.current.set(jobId, client)
+  }
+
+  const onFiles = async (files: File[]) => {
+    if (files.length === 0) return
+    try {
+      const handles = await uploadDocuments(files)
+      handles.forEach((h, i) => {
+        const filename = h.filename ?? files[i]?.name ?? '未命名文档'
+        if (!h.job_id || h.status === 'failed') {
+          setJobs((prev) => [
+            ...prev,
+            {
+              jobId: h.job_id || `upload-${Date.now()}-${i}`,
+              docId: h.doc_id,
+              filename,
+              phase: 'failed' as const,
+              stage: 'pending',
+              progress: 0,
+              message: null,
+              error: h.error ?? '上传受理失败',
+            },
+          ])
+          return
+        }
+        setJobs((prev) => [...prev, createJobState(h.job_id, filename, h.doc_id)])
+        attachJobStream(h.job_id)
+      })
+    } catch (err) {
+      setJobs((prev) => [
+        ...prev,
+        {
+          jobId: `upload-${Date.now()}`,
+          docId: null,
+          filename: files.map((f) => f.name).join('、'),
+          phase: 'failed',
+          stage: 'pending',
+          progress: 0,
+          message: null,
+          error: err instanceof Error ? err.message : '上传失败',
+        },
+      ])
+    }
+  }
+
+  const onReparse = async (doc: DocumentSummary) => {
+    try {
+      const h = await reparseMutation.mutateAsync({ docId: doc.doc_id })
+      setJobs((prev) => [...prev, createJobState(h.job_id, doc.doc_name, doc.doc_id)])
+      attachJobStream(h.job_id)
+    } catch (err) {
+      setJobs((prev) => [
+        ...prev,
+        {
+          jobId: `reparse-${doc.doc_id}`,
+          docId: doc.doc_id,
+          filename: doc.doc_name,
+          phase: 'failed',
+          stage: 'pending',
+          progress: 0,
+          message: null,
+          error: err instanceof Error ? err.message : '重新解析失败',
+        },
+      ])
+    }
+  }
+
+  const onDelete = (doc: DocumentSummary) => {
+    const now = Date.now()
+    if (canConfirmDelete(arm, doc.doc_id, now)) {
+      deleteMutation.mutate(
+        { docId: doc.doc_id },
+        { onSuccess: () => setArm(clearDelete()) },
+      )
+    } else {
+      setArm(armDelete(doc.doc_id, now))
+      window.setTimeout(() => {
+        setArm((prev) => (canConfirmDelete(prev, doc.doc_id, Date.now()) ? clearDelete() : prev))
+      }, DELETE_ARM_TTL)
+    }
+  }
+
+  const retryJob = (job: JobState) => {
+    setJobs((prev) => prev.map((j) => (j.jobId === job.jobId ? resetForRetry(j) : j)))
+    attachJobStream(job.jobId)
+  }
+
+  const toggleChapter = (id: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const openChapter = (node: ChapterNode) => {
+    setActiveChapterId(chapterId(node))
+    const page = node.page_start ?? node.page_end
+    if (!selected?.doc_id) return
+    const url = `${API_BASE}/documents/${encodeURIComponent(selected.doc_id)}/file${
+      page != null ? `#page=${page}` : ''
+    }`
+    window.open(url, '_blank', 'noopener')
+  }
+
+  const flatChapters = flattenTree(chapters ?? [], collapsed)
+  const activeChapter = activeChapterId ? findChapter(chapters ?? [], activeChapterId) : null
+  const indexedCount = docs?.filter((d) => d.status === 'indexed').length ?? 0
+  const chapterBadge = selected?.chapters ?? chapters?.length ?? 0
 
   return (
     <section className="view">
@@ -116,7 +264,7 @@ export function LibraryPage() {
             <RefreshCw size={16} />
             重建索引
           </button>
-          <button className="btn primary">
+          <button className="btn primary" onClick={() => fileRef.current?.click()}>
             <Upload size={16} />
             批量上传
           </button>
@@ -125,22 +273,25 @@ export function LibraryPage() {
 
       <div className="stats">
         <div className="stat">
-          <b>{stats?.documents ?? docs?.length ?? 12}</b>
+          <b>{stats?.documents ?? '—'}</b>
           <span>篇文档</span>
           <i className="bar" style={{ width: '82%' }} />
         </div>
         <div className="stat">
-          <b>{stats?.chapters ?? 0}</b>
+          <b>{stats?.chapters ?? '—'}</b>
           <span>个章节</span>
           <i className="bar" style={{ width: '64%' }} />
         </div>
         <div className="stat">
-          <b>{(stats?.chunks ?? 0).toLocaleString('en-US')}</b>
+          <b>{stats?.chunks != null ? stats.chunks.toLocaleString('en-US') : '—'}</b>
           <span>向量片段</span>
           <i className="bar" style={{ width: '46%' }} />
         </div>
         <div className="stat">
-          <b>{indexedCount} / {docs?.length ?? stats?.documents ?? 12}</b>
+          <b>
+            {indexedCount}
+            {docs?.length != null ? ` / ${docs.length}` : ''}
+          </b>
           <span>已完成解析</span>
           <i className="bar" style={{ width: '75%' }} />
         </div>
@@ -152,20 +303,45 @@ export function LibraryPage() {
         </div>
         <div className="dz-txt">
           <h4>
-            把 PDF / Word 拖到这里，或 <span style={{ color: 'var(--orange-d)', cursor: 'pointer' }}>选择文件</span>
+            把 PDF / Word 拖到这里，或{' '}
+            <span
+              style={{ color: 'var(--orange-d)', cursor: 'pointer' }}
+              onClick={() => fileRef.current?.click()}
+            >
+              选择文件
+            </span>
           </h4>
           <p>
             单文件 ≤ 80 MB，支持批量 · 自动识别<b>目录、图表、公式</b>与页眉页脚
           </p>
         </div>
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept=".pdf,.docx"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            void onFiles(Array.from(e.target.files ?? []))
+            e.target.value = ''
+          }}
+        />
         <div className="dz-files">
-          {UPLOADS.map((u) => (
-            <div className="up" key={u.name}>
-              <span className="nm">{u.name}</span>
+          {jobs.map((job) => (
+            <div className={`up ${job.phase === 'failed' ? 'fail' : ''}`} key={job.jobId}>
+              <span className="nm" title={job.filename}>{job.filename}</span>
+              <span className="stage">{stageLabel(job.stage)}</span>
               <span className="track">
-                <i className={u.orange ? 'o' : ''} style={{ width: u.w }} />
+                <i className={job.phase === 'failed' ? 'o' : ''} style={{ width: `${job.progress}%` }} />
               </span>
-              <span className="pc">{u.pc}</span>
+              <span className="pc">
+                {job.phase === 'done' ? '完成' : job.phase === 'failed' ? '失败' : `${job.progress}%`}
+              </span>
+              {job.phase === 'failed' && (
+                <button className="up-retry" onClick={() => retryJob(job)}>
+                  重试
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -207,9 +383,9 @@ export function LibraryPage() {
           )}
           {docs?.map((doc) => {
             const pill = docPill(doc)
-            const extra = extraTags[doc.doc_id] ?? []
             const cardOcr = isOcrPending(doc)
             const cardFlight = isInFlight(doc)
+            const armed = canConfirmDelete(arm, doc.doc_id, Date.now())
             return (
               <div
                 key={doc.doc_id}
@@ -229,7 +405,7 @@ export function LibraryPage() {
                     <i className="sep" />
                     <span>{cardOcr ? '待 OCR' : cardFlight ? '识别中' : `${doc.chapters} 章`}</span>
                     <i className="sep" />
-                    <span>{cardOcr || cardFlight ? '0 片段' : `${doc.chunks.toLocaleString('en-US')} 片段`}</span>
+                    <span>{cardOcr || cardFlight ? '片段 —' : `${doc.chunks.toLocaleString('en-US')} 片段`}</span>
                     <i className="sep" />
                     <span>{formatRelativeTime(doc.uploaded_at)}</span>
                   </div>
@@ -238,24 +414,28 @@ export function LibraryPage() {
                       {doc.status === 'parsing' && <i className="live" />}
                       {pill.text}
                     </span>
-                    {extra.map((t) => (
-                      <span key={t} className="pill gray">
-                        {t}
-                      </span>
-                    ))}
                   </div>
                 </div>
                 <div className="doc-act" onClick={(e) => e.stopPropagation()}>
-                  <button className="icon-btn" title="章节总结">
-                    <FileText size={15} />
+                  <button
+                    className="icon-btn"
+                    title="重新解析"
+                    disabled={cardFlight || reparseMutation.isPending}
+                    onClick={() => void onReparse(doc)}
+                  >
+                    <RefreshCw size={15} />
                   </button>
-                  <button className="icon-btn" title="加入对比">
+                  <button className="icon-btn" title="加入对比" onClick={() => selectDoc(doc.doc_id)}>
                     <Columns2 size={15} />
                   </button>
                   <button className="icon-btn" title="导出">
                     <Download size={15} />
                   </button>
-                  <button className="icon-btn del" title="删除">
+                  <button
+                    className={`icon-btn del ${armed ? 'armed' : ''}`}
+                    title={armed ? '再次点击确认删除' : '删除'}
+                    onClick={() => onDelete(doc)}
+                  >
                     <Trash2 size={15} />
                   </button>
                 </div>
@@ -268,7 +448,7 @@ export function LibraryPage() {
           <div className="panel-head">
             <BookOpen size={15} style={{ color: 'var(--jade)' }} />
             <div className="t">章节结构</div>
-            <span className="pill jade">{selected?.chapters ?? chapters?.length ?? 0} 章</span>
+            <span className="pill jade">{chapterBadge} 章</span>
           </div>
           <div className="panel-body">
             <div
@@ -306,25 +486,36 @@ export function LibraryPage() {
               </div>
             ) : (
               <>
-                {chapters?.map((chap, i) => (
-                  <div
-                    key={chap.section_id}
-                    className={`chap ${activeChapter?.section_id === chap.section_id ? 'on' : ''}`}
-                    onClick={() => undefined}
-                  >
-                    <span className="no">{String(i + 1).padStart(2, '0')}</span>
-                    <span className="nm">{chap.title}</span>
-                    <span className="pg">p.{chap.page_start}</span>
-                    {chap.has_summary && chap.summary && (
-                      <div className="sum">{chap.summary}</div>
-                    )}
-                  </div>
-                ))}
-                {chapters?.length === 0 && (
+                {flatChapters.length === 0 && (
                   <div className="chap ocr-note">
                     <span className="nm">暂无章节数据，等待解析完成。</span>
                   </div>
                 )}
+                {flatChapters.map(({ node, depth, expanded, childCount }, i) => (
+                  <div
+                    key={chapterId(node)}
+                    className={`chap tree ${activeChapterId === chapterId(node) ? 'on' : ''}`}
+                    style={{ paddingLeft: 8 + depth * 16 }}
+                  >
+                    {childCount > 0 ? (
+                      <button
+                        className="tree-caret"
+                        title={expanded ? '折叠' : '展开'}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          toggleChapter(chapterId(node))
+                        }}
+                      >
+                        <ChevronDown size={13} className={expanded ? '' : 'closed'} />
+                      </button>
+                    ) : (
+                      <span className="tree-spacer" />
+                    )}
+                    <span className="no">{String(i + 1).padStart(2, '0')}</span>
+                    <span className="nm" onClick={() => openChapter(node)}>{node.title}</span>
+                    <span className="pg">p.{node.page_start ?? '—'}</span>
+                  </div>
+                ))}
               </>
             )}
 

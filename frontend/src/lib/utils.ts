@@ -5,11 +5,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-/** ISO 时间 → 相对时间文案；无法解析时返回原值 */
+/** ISO 时间 → 相对时间文案；缺失或无法解析时返回占位，不编造相对时间 */
 export function formatRelativeTime(iso: string | null | undefined): string {
-  if (!iso) return '刚刚'
+  if (!iso) return '—'
   const t = new Date(iso)
-  if (Number.isNaN(t.getTime())) return iso
+  if (Number.isNaN(t.getTime())) return '—'
   const diff = Date.now() - t.getTime()
   const min = Math.floor(diff / 60000)
   if (min < 1) return '刚刚'

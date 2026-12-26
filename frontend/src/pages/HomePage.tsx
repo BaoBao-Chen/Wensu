@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useStats } from '@/api/queries'
 import { useUiStore } from '@/store/uiStore'
+import { formatRelativeTime } from '@/lib/utils'
 import type { DocumentSummary } from '@/api/types'
 
 const QUICK = [
@@ -41,8 +42,6 @@ const QUICK = [
     desc: '检索、置顶、批量导出，格式兼容 DeepSeek',
   },
 ]
-
-const RECENT_LABELS = ['10 分钟前', '1 小时前', '刚刚']
 
 function recentPill(doc: DocumentSummary): { cls: string; text: string } {
   if (doc.status === 'indexed') {
@@ -75,7 +74,7 @@ export function HomePage() {
 
   const submit = () => {
     resetConversation()
-    setQuestion(text.trim() || '第三章的系统架构设计，和 3.2 节的用例描述是否一致？')
+    setQuestion(text.trim())
     navigate('/chat/new')
   }
 
@@ -103,19 +102,19 @@ export function HomePage() {
           </p>
           <div className="hero-stats">
             <div className="hs">
-              <b>{stats?.documents ?? 12}</b>
+              <b>{stats?.documents ?? '—'}</b>
               <span>篇文档</span>
             </div>
             <div className="hs">
-              <b>{stats?.chapters ?? 148}</b>
+              <b>{stats?.chapters ?? '—'}</b>
               <span>个章节</span>
             </div>
             <div className="hs">
-              <b>{(stats?.chunks ?? 3204).toLocaleString('en-US')}</b>
+              <b>{stats?.chunks != null ? stats.chunks.toLocaleString('en-US') : '—'}</b>
               <span>向量片段</span>
             </div>
             <div className="hs">
-              <b>{stats?.unsupported_claims ?? 0}</b>
+              <b>{stats?.unsupported_claims ?? '—'}</b>
               <span>无依据陈述</span>
             </div>
           </div>
@@ -125,7 +124,7 @@ export function HomePage() {
           <textarea
             ref={taRef}
             rows={2}
-            placeholder="针对 4 篇文档提问，例如：第三章的系统架构和 3.2 节的用例描述一致吗？"
+            placeholder="针对上传的文档提问，例如：第三章的系统架构和 3.2 节的用例描述一致吗？"
             value={text}
             onChange={(e) => {
               setText(e.target.value)
@@ -140,7 +139,7 @@ export function HomePage() {
             </button>
             <button className="cmp-tool">
               <BookOpen size={15} />
-              范围：全部 4 篇
+              范围：全部文档
             </button>
             <button className={`cmp-tool ${deep ? 'on' : ''}`} onClick={() => setDeep(!deep)}>
               <span className="sw">
@@ -185,7 +184,10 @@ export function HomePage() {
             <span style={{ fontSize: 11, color: 'var(--ink-4)' }}>查看全部 →</span>
           </div>
           <div className="recent-list">
-            {recent.map((doc, i) => {
+            {recent.length === 0 && (
+              <div className="sp-empty">暂无最近解析的文档</div>
+            )}
+            {recent.map((doc) => {
               const pill = recentPill(doc)
               return (
                 <div key={doc.doc_id} className="recent-item" onClick={() => navigate('/library')}>
@@ -197,7 +199,7 @@ export function HomePage() {
                     {doc.status !== 'indexed' && <i className="live" />}
                     {pill.text}
                   </span>
-                  <div className="m">{RECENT_LABELS[i] ?? '刚刚'}</div>
+                  <div className="m">{formatRelativeTime(doc.uploaded_at)}</div>
                 </div>
               )
             })}

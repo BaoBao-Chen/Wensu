@@ -46,7 +46,7 @@ interface ChatUiState {
 }
 
 export const useUiStore = create<ChatUiState>((set) => ({
-  conversationId: 'conv_01',
+  conversationId: null,
   question: '',
   answer: '',
   steps: [],
@@ -59,7 +59,7 @@ export const useUiStore = create<ChatUiState>((set) => ({
 
   sourcePanelOpen: true,
   activeCite: null,
-  selectedDocId: 'doc_01',
+  selectedDocId: null,
   exportOpen: false,
 
   setQuestion: (question) => set({ question }),

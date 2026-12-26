@@ -6,7 +6,8 @@
   "description": "文溯 WenSu · 毕设文献智能问答 — 前端骨架",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/assert-real.mjs && tsc --noEmit && vite build",
+    "build:real": "node scripts/assert-real.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --max-warnings 0",

@@ -2,7 +2,7 @@
 
 export const API_BASE: string = (import.meta.env.VITE_API_BASE as string) ?? '/api'
 
-/** mock / real 切换；mock 时 queries 层全部走本地数据，不发网络请求 */
+/** mock / real 切换；mock 仅用于本地无后端预览，不发演示数据，正式构建强制 real */
 export const API_MODE: 'mock' | 'real' =
   ((import.meta.env.VITE_API_MODE as string) ?? 'mock') === 'real' ? 'real' : 'mock'
 
@@ -74,6 +74,36 @@ function fileNameFromDisposition(res: Response, fallback: string): string {
   const plain = /filename="?([^";]+)"?/i.exec(header)
   if (plain?.[1]) return plain[1]
   return fallback
+}
+
+/** multipart 上传：不手动设置 Content-Type，由浏览器按 FormData 自动带 boundary */
+export async function requestFormData<T>(
+  path: string,
+  form: FormData,
+): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      body: form,
+    })
+  } catch (err) {
+    throw new ApiError(err instanceof Error ? err.message : '网络请求失败', 0)
+  }
+  if (!res.ok) {
+    let detail = `上传失败（${res.status}）`
+    try {
+      const json = (await res.json()) as { detail?: string | object }
+      if (json.detail !== undefined) {
+        detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail)
+      }
+    } catch {
+      // 非 JSON 错误体，保留默认文案
+    }
+    throw new ApiError(detail, res.status)
+  }
+  if (res.status === 204) return undefined as T
+  return (await res.json()) as T
 }
 
 /** 以二进制流请求接口（导出文件下载用）；失败按 ApiError 抛出 */
