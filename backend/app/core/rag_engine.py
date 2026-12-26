@@ -457,17 +457,24 @@ class RAGEngine:
         question: str,
         collection: Optional[str] = None,
         history: Optional[List[ChatMessage]] = None,
+        doc_ids: Optional[Sequence[str]] = None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> RAGAnswer:
         """执行 RAG 问答 (同步,非流式)"""
         collection = collection or self.settings.default_collection
         if self._langchain_enabled and self._chain is not None:
-            return self._query_with_chain(question, collection, history)
+            return self._query_with_chain(
+                question, collection, history,
+                doc_ids=doc_ids, deep=deep, force_cite=force_cite,
+            )
 
         retrieved = self.retriever.retrieve(
             query=question,
             collection_name=collection,
             top_k=self.settings.retrieval_top_k,
             rerank_top_k=self.settings.rerank_top_k,
+            doc_ids=list(doc_ids) if doc_ids else None,
         )
         messages, citations = self._build_messages(question, retrieved, history)
 
@@ -492,14 +499,23 @@ class RAGEngine:
         )
 
     # ---- LangChain 链路 ----
-    def _retrieve(self, question: str, collection: str) -> RetrievalOutcome:
+    def _retrieve(
+        self,
+        question: str,
+        collection: str,
+        doc_ids: Optional[Sequence[str]] = None,
+        deep: bool = False,
+    ) -> RetrievalOutcome:
         """检索入口：跨文档对比问法走分组通道，其余走原单文档路径
 
         判定器保守（问题里出现 ≥2 个文档标识才触发），因此单文档问答的检索结果
         ——也就是 E1/E4 那批指标——完全不受影响。分组通道若没捞到任何证据，
         回退到原路径，保证不会比改造前更差。
+        ``doc_ids`` 给定时四层检索都限定在这些文档内；``deep`` 放宽召回 / 重排条数。
         """
         assert self.lc_retriever is not None
+        scope = [str(d) for d in doc_ids] if doc_ids else None
+        scope_set = set(scope) if scope else None
         intent_ms: Optional[float] = None
         if self.settings.cross_doc_channel_enabled and hasattr(
             self.lc_retriever, "retrieve_cross_doc"
@@ -513,11 +529,14 @@ class RAGEngine:
                 question, secondary=self.settings.cross_doc_secondary_detection
             )
             intent_ms = (_time.perf_counter() - t_intent) * 1000
-            if intent.is_cross_doc and intent.doc_ids:
+            cross_doc_ids = list(intent.doc_ids)
+            if scope_set is not None:
+                cross_doc_ids = [d for d in cross_doc_ids if d in scope_set]
+            if intent.is_cross_doc and cross_doc_ids:
                 grouped = self.lc_retriever.retrieve_cross_doc(
                     question,
                     collection,
-                    doc_ids=intent.doc_ids,
+                    doc_ids=cross_doc_ids,
                     per_doc_k=self.settings.cross_doc_per_doc_k,
                     per_doc_candidates=self.settings.cross_doc_candidates_per_doc,
                     entry_min_score=self.settings.compare_vector_min_score,
@@ -525,13 +544,20 @@ class RAGEngine:
                 grouped.intent_latency_ms = intent_ms
                 if grouped.has_evidence:
                     logger.info(
-                        f"[跨文档通道] {intent.doc_ids} → 分组 {grouped.cross_doc_groups}"
+                        f"[跨文档通道] {cross_doc_ids} → 分组 {grouped.cross_doc_groups}"
                     )
                     return grouped
                 logger.info(
-                    f"[跨文档通道] {intent.doc_ids} 无证据，回退单文档检索"
+                    f"[跨文档通道] {cross_doc_ids} 无证据，回退单文档检索"
                 )
-        outcome = self.lc_retriever.retrieve_with_meta(question, collection)
+        top_k, rerank_top_k = self._deep_params(deep)
+        outcome = self.lc_retriever.retrieve_with_meta(
+            question,
+            collection,
+            doc_ids=scope,
+            top_k=top_k,
+            rerank_top_k=rerank_top_k,
+        )
         outcome.intent_latency_ms = intent_ms
         return outcome
 
@@ -543,12 +569,22 @@ class RAGEngine:
             question, secondary=self.settings.cross_doc_secondary_detection
         )
 
+    def _deep_params(self, deep: bool) -> tuple[int, int]:
+        """深度检索放宽的召回 / 重排条数；false 时回落既有默认值"""
+        if not deep:
+            return self.settings.retrieval_top_k, self.settings.rerank_top_k
+        return (
+            round(self.settings.retrieval_top_k * 1.5),
+            self.settings.rerank_top_k + 2,
+        )
+
     def _run_rescue(
         self,
         question: str,
         collection: str,
         current_chunks: List[EvidenceChunk],
         intent_doc_ids: Optional[Sequence[str]],
+        scope_doc_ids: Optional[Sequence[str]] = None,
     ) -> RescueOutcome:
         try:
             return attempt_rescue(
@@ -561,6 +597,7 @@ class RAGEngine:
                 current_chunks=current_chunks,
                 intent_doc_ids=intent_doc_ids,
                 include_section_path=self.settings.rerank_include_section_path,
+                scope_doc_ids=scope_doc_ids,
             )
         except Exception as exc:  # pragma: no cover - 救援组件缺失/异常时按未触发处理
             logger.warning(f"[P7] 救援执行异常，按未触发处理: {exc}")
@@ -608,7 +645,11 @@ class RAGEngine:
         return outcome
 
     def _gate_rescue(
-        self, question: str, collection: str, outcome: RetrievalOutcome
+        self,
+        question: str,
+        collection: str,
+        outcome: RetrievalOutcome,
+        scope_doc_ids: Optional[Sequence[str]] = None,
     ) -> tuple[RetrievalOutcome, bool]:
         """闸口级救援：无证据时尝试多文档合并；返回 (新结果, 是否触发救援)"""
         if (
@@ -619,7 +660,9 @@ class RAGEngine:
         ):
             return outcome, False
         intent = self._detect_intent(question)
-        rescue = self._run_rescue(question, collection, [], intent.doc_ids)
+        rescue = self._run_rescue(
+            question, collection, [], intent.doc_ids, scope_doc_ids=scope_doc_ids,
+        )
         if rescue.triggered and rescue.chunks:
             merged = self._merge_rescue_outcome(outcome, rescue)
             if merged.has_evidence:
@@ -820,9 +863,18 @@ class RAGEngine:
         }
 
     def _run_claim_verify(
-        self, question: str, answer: str, chunks: List[EvidenceChunk]
+        self,
+        question: str,
+        answer: str,
+        chunks: List[EvidenceChunk],
+        force_cite: bool = True,
     ) -> Optional[ClaimVerifyResult]:
-        """第 2 层 claim 核验：支撑闸总开关与 claim 开关都打开时才跑；否则 None"""
+        """第 2 层 claim 核验：支撑闸总开关与 claim 开关都打开时才跑；否则 None。
+
+        ``force_cite=False``（前端关闭强制溯源）时不做逐句 / claim 强制校验。
+        """
+        if not force_cite:
+            return None
         if not (self.settings.answer_support_gate_enabled and self.settings.claim_verify_enabled):
             return None
         return self.claim_verifier.verify(
@@ -836,11 +888,16 @@ class RAGEngine:
         question: str,
         collection: str,
         history: Optional[List[ChatMessage]],
+        doc_ids: Optional[Sequence[str]] = None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> RAGAnswer:
-        outcome = self._retrieve(question, collection)
+        outcome = self._retrieve(question, collection, doc_ids=doc_ids, deep=deep)
 
         # P7 闸口级救援：主路径无证据时，按跨文档意图 / 宽池多文档分组合并证据
-        outcome, rescue_tried = self._gate_rescue(question, collection, outcome)
+        outcome, rescue_tried = self._gate_rescue(
+            question, collection, outcome, scope_doc_ids=doc_ids,
+        )
 
         if not outcome.has_evidence:
             return self._refusal(question, outcome)
@@ -865,7 +922,9 @@ class RAGEngine:
             )
 
         verification = self._verify(raw, outcome.chunks, citations)
-        claim_result = self._run_claim_verify(question, verification.answer, outcome.chunks)
+        claim_result = self._run_claim_verify(
+            question, verification.answer, outcome.chunks, force_cite=force_cite,
+        )
         support_refused = self._support_refused(verification, claim_result)
 
         # P7 答案级救援：首答即文本拒答且尚未救援过，合并分组证据后只重试一次
@@ -877,7 +936,9 @@ class RAGEngine:
             and looks_refusal(verification.answer)
         ):
             rescue2 = self._run_rescue(
-                question, collection, outcome.chunks, self._detect_intent(question).doc_ids
+                question, collection, outcome.chunks,
+                self._detect_intent(question).doc_ids,
+                scope_doc_ids=doc_ids,
             )
             if rescue2.triggered and rescue2.chunks:
                 try:
@@ -903,7 +964,8 @@ class RAGEngine:
                         )
                     verification = self._verify(raw, outcome.chunks, citations)
                     claim_result = self._run_claim_verify(
-                        question, verification.answer, outcome.chunks
+                        question, verification.answer, outcome.chunks,
+                        force_cite=force_cite,
                     )
                     support_refused = self._support_refused(verification, claim_result)
 
@@ -938,11 +1000,17 @@ class RAGEngine:
         question: str,
         collection: Optional[str] = None,
         history: Optional[List[ChatMessage]] = None,
+        doc_ids: Optional[Sequence[str]] = None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> Iterator[dict]:
         """流式 RAG 问答 - 第一个事件返回 citations,后续逐 token 返回 delta"""
         collection = collection or self.settings.default_collection
         if self._langchain_enabled and self._chain is not None:
-            yield from self._stream_with_chain(question, collection, history)
+            yield from self._stream_with_chain(
+                question, collection, history,
+                doc_ids=doc_ids, deep=deep, force_cite=force_cite,
+            )
             return
 
         retrieved = self.retriever.retrieve(
@@ -950,6 +1018,7 @@ class RAGEngine:
             collection_name=collection,
             top_k=self.settings.retrieval_top_k,
             rerank_top_k=self.settings.rerank_top_k,
+            doc_ids=list(doc_ids) if doc_ids else None,
         )
         messages, citations = self._build_messages(question, retrieved, history)
 
@@ -979,9 +1048,14 @@ class RAGEngine:
         question: str,
         collection: str,
         history: Optional[List[ChatMessage]],
+        doc_ids: Optional[Sequence[str]] = None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> Iterator[dict]:
-        outcome = self._retrieve(question, collection)
-        outcome, _ = self._gate_rescue(question, collection, outcome)
+        outcome = self._retrieve(question, collection, doc_ids=doc_ids, deep=deep)
+        outcome, _ = self._gate_rescue(
+            question, collection, outcome, scope_doc_ids=doc_ids,
+        )
         if not outcome.has_evidence:
             refusal = self._refusal(question, outcome)
             yield {"type": "citations", "data": []}
@@ -1023,7 +1097,9 @@ class RAGEngine:
 
         t_cross = time.perf_counter()
         verification = self._verify("".join(buffer), outcome.chunks, citations)
-        claim_result = self._run_claim_verify(question, verification.answer, outcome.chunks)
+        claim_result = self._run_claim_verify(
+            question, verification.answer, outcome.chunks, force_cite=force_cite,
+        )
         crosscheck_finished = time.perf_counter()
         crosscheck_ms = (crosscheck_finished - t_cross) * 1000
         support_refused = self._support_refused(verification, claim_result)
@@ -1052,16 +1128,24 @@ class RAGEngine:
         question: str,
         collection: Optional[str] = None,
         history: Optional[List[ChatMessage]] = None,
+        doc_ids: Optional[Sequence[str]] = None,
+        deep: bool = False,
+        force_cite: bool = True,
     ) -> AsyncIterator[dict]:
         """异步流式（不阻塞事件循环）；未启用 LangChain 时回退到同步实现"""
         collection = collection or self.settings.default_collection
         if not (self._langchain_enabled and self._chain is not None):
-            for event in self.query_stream(question, collection, history):
+            for event in self.query_stream(
+                question, collection, history,
+                doc_ids=doc_ids, deep=deep, force_cite=force_cite,
+            ):
                 yield event
             return
 
-        outcome = self._retrieve(question, collection)
-        outcome, _ = self._gate_rescue(question, collection, outcome)
+        outcome = self._retrieve(question, collection, doc_ids=doc_ids, deep=deep)
+        outcome, _ = self._gate_rescue(
+            question, collection, outcome, scope_doc_ids=doc_ids,
+        )
         if not outcome.has_evidence:
             refusal = self._refusal(question, outcome)
             yield {"type": "citations", "data": []}
@@ -1103,7 +1187,9 @@ class RAGEngine:
 
         t_cross = time.perf_counter()
         verification = self._verify("".join(buffer), outcome.chunks, citations)
-        claim_result = self._run_claim_verify(question, verification.answer, outcome.chunks)
+        claim_result = self._run_claim_verify(
+            question, verification.answer, outcome.chunks, force_cite=force_cite,
+        )
         crosscheck_finished = time.perf_counter()
         crosscheck_ms = (crosscheck_finished - t_cross) * 1000
         support_refused = self._support_refused(verification, claim_result)

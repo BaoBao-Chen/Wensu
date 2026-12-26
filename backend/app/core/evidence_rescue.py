@@ -42,11 +42,14 @@ def _discover_docs(
     embedder: Any,
     entry_min_score: float,
     current_doc_ids: Sequence[str],
+    scope_doc_ids: Optional[Sequence[str]] = None,
 ) -> List[str]:
     """宽池探针：全局向量召回后按文档归并，取向量分达到探针下限的文档
 
     返回按最佳向量分降序的 doc_id 列表；当前证据已覆盖的文档一并并入候选。
+    ``scope_doc_ids`` 给定时只在该范围内归并（限定检索范围的救援层）。
     """
+    scope = {str(d) for d in scope_doc_ids} if scope_doc_ids else None
     embedding = embedder.embed_query(question)
     candidates = vector_store.search(
         collection_name=collection, query_embedding=embedding, top_k=20
@@ -56,11 +59,13 @@ def _discover_docs(
         doc_id = str((cand.metadata or {}).get("doc_id") or "")
         if not doc_id:
             continue
+        if scope is not None and doc_id not in scope:
+            continue
         best[doc_id] = max(best.get(doc_id, 0.0), float(cand.score))
     docs = [did for did, score in best.items() if score >= entry_min_score]
     docs.sort(key=lambda did: best[did], reverse=True)
     for did in current_doc_ids:
-        if did and did not in docs:
+        if did and did not in docs and (scope is None or did in scope):
             docs.append(did)
     return docs
 
@@ -76,6 +81,7 @@ def attempt_rescue(
     current_chunks: Sequence[EvidenceChunk],
     intent_doc_ids: Optional[Sequence[str]] = None,
     include_section_path: bool = True,
+    scope_doc_ids: Optional[Sequence[str]] = None,
 ) -> RescueOutcome:
     """尝试多文档证据合并救援
 
@@ -87,9 +93,13 @@ def attempt_rescue(
         current_chunks: 主路径已有证据（用于归并已覆盖文档）
         intent_doc_ids: 跨文档意图判定出的显式文档标识
         include_section_path: 送重排时是否拼接章节路径前缀
+        scope_doc_ids: 限定检索范围；给定时救援只在这些文档内分组召回
     """
     current_docs = sorted({c.doc_id for c in current_chunks if c.doc_id})
+    scope = {str(d) for d in scope_doc_ids} if scope_doc_ids else None
     explicit = [str(d) for d in (intent_doc_ids or []) if str(d)]
+    if scope is not None:
+        explicit = [d for d in explicit if d in scope]
 
     if explicit:
         doc_ids = explicit
@@ -98,6 +108,7 @@ def attempt_rescue(
         doc_ids = _discover_docs(
             question, collection, vector_store, embedder,
             settings.p7_rescue_entry_min_score, current_docs,
+            scope_doc_ids=scope,
         )
         reason = "broad_pool_multi_doc"
         if len(doc_ids) < settings.p7_rescue_min_docs:

@@ -161,15 +161,20 @@ class SectionIndex:
         collection: str,
         top_n: int,
         exclude_chunk_ids: Optional[Set[str]] = None,
+        doc_ids: Optional[Sequence[str]] = None,
     ) -> List[SearchResult]:
         """把章节代表转成与 chunk 候选同构的 SearchResult，供并入重排池
 
         代表块若已在 chunk 候选池中（按 chunk_id 去重），不重复加入。
+        ``doc_ids`` 给定时，只保留属于这些文档的章节（限定检索范围的章节通道层）。
         """
         exclude = exclude_chunk_ids or set()
+        scope = {str(d) for d in doc_ids} if doc_ids else None
         candidates: List[SearchResult] = []
         for record, score in self.search(query_embedding, collection, top_n):
             if record.representative_chunk_id in exclude:
+                continue
+            if scope is not None and record.doc_id not in scope:
                 continue
             meta = dict(record.metadata)
             meta.setdefault("section_id", record.section_id)

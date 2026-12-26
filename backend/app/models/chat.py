@@ -30,6 +30,27 @@ class ChatRequest(BaseModel):
             "留空则由 UA + 客户端 IP + collection 哈希生成"
         ),
     )
+    doc_ids: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "限定检索范围的文档 ID 列表；四层检索（向量召回 / 证据救援 / "
+            "章节通道 / 跨文档分组）都按此集合过滤。空列表或 None 表示全库"
+        ),
+    )
+    deep: bool = Field(
+        default=False,
+        description="深度检索：召回候选数与重排保留条数放宽，真实改变 top_k / rerank_top_k",
+    )
+    force_cite: bool = Field(
+        default=True,
+        description="强制溯源：false 时不做强制逐句角标 / claim 核验",
+    )
+
+
+class FeedbackRequest(BaseModel):
+    """消息反馈（C-05）：1 赞同 / -1 反对 / 0 撤销评价"""
+
+    feedback: int = Field(..., ge=-1, le=1, description="1 赞同 / -1 反对 / 0 撤销")
 
 
 class CitationModel(BaseModel):

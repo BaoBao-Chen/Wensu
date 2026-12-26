@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useHealth, uploadDocuments } from '@/api/queries'
 import type { JobHandle } from '@/api/types'
 import { ACCEPT_ATTR, DEFAULT_MAX_UPLOAD_MB, validateUploadFiles } from '@/lib/uploadValidation'
@@ -12,7 +12,7 @@ import { toast } from '@/store/toastStore'
  * - 被拒文件不静默失败：落到 ``onRejected``（可选）并弹提示
  */
 interface UploadButtonProps {
-  label?: string
+  label?: ReactNode
   className?: string
   title?: string
   multiple?: boolean

@@ -34,6 +34,7 @@ class Retriever:
         collection_name: str,
         top_k: int = 5,
         rerank_top_k: Optional[int] = None,
+        doc_ids: Optional[list[str]] = None,
     ) -> List[SearchResult]:
         """检索相关文档片段
 
@@ -42,6 +43,7 @@ class Retriever:
             collection_name: 知识库名
             top_k: 初步检索数量
             rerank_top_k: 重排后保留的数量 (None 表示不限制)
+            doc_ids: 限定检索范围；给定时只返回这些文档的片段
 
         Returns:
             按得分降序的检索结果列表
@@ -58,6 +60,12 @@ class Retriever:
             query_embedding=query_embedding,
             top_k=top_k,
         )
+        if doc_ids:
+            scope = set(doc_ids)
+            candidates = [
+                c for c in candidates
+                if str((c.metadata or {}).get("doc_id") or "") in scope
+            ]
         logger.debug(f"向量检索得到 {len(candidates)} 个候选")
 
         # 3. 阈值过滤

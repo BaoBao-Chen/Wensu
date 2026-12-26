@@ -1,0 +1,199 @@
+/**
+ * 问答屏补充样式（C-07 章节树 / 命中统计，C-14 证据卡高亮，停止按钮等）。
+ * 基础排版沿用 globals.css，这里只补本域新增控件。
+ */
+
+/* ---- 引用列表 ---- */
+.src-list {
+  display: grid;
+  gap: 11px;
+}
+
+/* ---- 证据卡选中态 ---- */
+.ev-card.on {
+  border-color: rgba(237, 114, 63, 0.55);
+  box-shadow: 0 0 0 3px rgba(237, 114, 63, 0.1);
+}
+
+/* ---- 章节结构 tab ---- */
+.ch-tabs {
+  display: grid;
+  gap: 14px;
+}
+.ch-group {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 0;
+}
+.ch-doc {
+  font-size: 11.3px;
+  color: var(--jade);
+  font-weight: 500;
+  padding: 0 13px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  margin-bottom: 6px;
+}
+.ch-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  cursor: pointer;
+  transition: 0.15s;
+}
+.ch-row:hover {
+  background: var(--jade-05);
+}
+.ch-row.hit {
+  background: var(--orange-05);
+  color: var(--orange-d);
+}
+.ch-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-2);
+  flex: 0 0 6px;
+}
+.ch-row.hit .ch-dot {
+  background: var(--orange);
+}
+.ch-title {
+  font-size: 12.2px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ch-ref {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--orange-d);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 命中统计 tab ---- */
+.stats-tab {
+  display: grid;
+  gap: 16px;
+}
+.stat-block {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 13px;
+}
+.stat-sub {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  font-weight: 500;
+  margin-bottom: 10px;
+}
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.stat-row:last-child {
+  border-bottom: 0;
+}
+.stat-label {
+  flex: 0 0 76px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.stat-value {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.stat-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 5px;
+}
+.stat-hint.jade {
+  color: var(--jade);
+  background: var(--jade-05);
+}
+.stat-hint.orange {
+  color: var(--orange-d);
+  background: var(--orange-05);
+}
+.stat-hint.degraded {
+  color: var(--ink-3);
+  background: #f1eee6;
+}
+
+.bucket-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+}
+.bucket-label {
+  flex: 0 0 84px;
+  font-size: 10.8px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.bucket-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+.bucket-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--jade-soft), var(--jade));
+  border-radius: 3px;
+}
+.bucket-count {
+  flex: 0 0 22px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 未支撑论断清单 ---- */
+.claim-list {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  color: var(--orange-d);
+  display: grid;
+  gap: 4px;
+}
+
+/* ---- 停止按钮 ---- */
+.send.stop {
+  background: linear-gradient(160deg, #b7503a, #8f3a2a);
+}
+.stop-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: #fff;
+  display: block;
+}
+
+/* ---- 反馈按钮选中态 ---- */
+.act.on {
+  background: var(--jade-05);
+  color: var(--jade);
+  box-shadow: inset 0 0 0 1px rgba(33, 90, 89, 0.18);
+}
+
+/* ---- ai-foot 允许换行 ---- */
+.ai-foot {
+  flex-wrap: wrap;
+}

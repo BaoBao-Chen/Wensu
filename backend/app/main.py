@@ -83,6 +83,7 @@ app.add_middleware(
 # 路由
 app.include_router(routes_health.router)
 app.include_router(routes_chat.router)
+app.include_router(routes_chat.messages_router)
 # 注意：routes_ocr 必须先于 documents 注册，否则 `/api/documents/ocr-status`
 # 会被 documents 路由的 `/{doc_id}` 通配吞掉。
 app.include_router(routes_ocr.router)

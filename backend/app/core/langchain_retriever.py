@@ -78,6 +78,23 @@ class EvidenceChunk:
         }
 
 
+# 候选向量分四桶分布（与前端命中统计面板一一对应；分数为余弦相似度 0~1）
+SCORE_BUCKET_LABELS = ("0.00–0.25", "0.25–0.50", "0.50–0.75", "0.75–1.00")
+
+
+def bucket_scores(scores: Sequence[float]) -> List[Dict[str, Any]]:
+    """把候选向量分按四分位区间计数；无候选时返回四个空桶（前端显空态）"""
+    buckets = [0, 0, 0, 0]
+    for score in scores:
+        s = max(0.0, min(1.0, float(score or 0.0)))
+        idx = min(3, int(s * 4))
+        buckets[idx] += 1
+    return [
+        {"label": SCORE_BUCKET_LABELS[i], "count": buckets[i]}
+        for i in range(4)
+    ]
+
+
 @dataclass
 class RetrievalOutcome:
     """一次检索的完整结果与过程指标（用于 SSE 元数据与论文实验记录）"""
@@ -93,6 +110,7 @@ class RetrievalOutcome:
     gate_threshold: float = 0.35
     evidence_max_score: float = 0.0
     evidence_passed: bool = False
+    score_buckets: List[Dict[str, Any]] = field(default_factory=list)
     # 阶段4.1：跨文档独立通道（分组召回）的标记与分组明细
     cross_doc: bool = False
     cross_doc_groups: Dict[str, int] = field(default_factory=dict)
@@ -123,6 +141,7 @@ class RetrievalOutcome:
             "gate_threshold": self.gate_threshold,
             "evidence_max_score": round(self.evidence_max_score, 4),
             "evidence_passed": self.evidence_passed,
+            "score_buckets": self.score_buckets,
         }
         if self.cross_doc:
             payload["cross_doc"] = True
@@ -182,18 +201,37 @@ class ThesisRetriever(BaseRetriever):
 
     # ---- 核心：召回 → 重排 → 门槛 ----
     def retrieve_with_meta(
-        self, query: str, collection: str
+        self,
+        query: str,
+        collection: str,
+        doc_ids: Optional[Sequence[str]] = None,
+        top_k: Optional[int] = None,
+        rerank_top_k: Optional[int] = None,
     ) -> RetrievalOutcome:
         if not query or not query.strip():
             return RetrievalOutcome(gate_threshold=self.evidence_min_score)
 
+        scope = {str(d) for d in doc_ids} if doc_ids else None
+        effective_top_k = top_k or self.top_k
+        effective_rerank_top_k = rerank_top_k or self.rerank_top_k
+
         t0 = time.perf_counter()
         embedding = self.embedder.embed_query(query)
+        search_where: Optional[Dict[str, Any]] = None
+        if scope is not None:
+            search_where = {"doc_id": {"$in": list(scope)}}
         candidates: List[SearchResult] = self.vector_store.search(
             collection_name=collection,
             query_embedding=embedding,
-            top_k=self.top_k,
+            top_k=effective_top_k,
+            where=search_where,
         )
+        # Python 侧兜底：向量库过滤不被支持时按元数据 doc_id 再筛一遍
+        if scope is not None:
+            candidates = [
+                c for c in candidates
+                if str((c.metadata or {}).get("doc_id") or "") in scope
+            ]
         recall_ms = (time.perf_counter() - t0) * 1000
 
         # P7：章节聚合候选并入排序池（按 chunk_id 去重；索引缺失/开关关闭则跳过）
@@ -202,7 +240,8 @@ class ThesisRetriever(BaseRetriever):
             try:
                 candidates.extend(
                     self.section_index.section_candidates(
-                        embedding, collection, self.section_recall_top_n, existing
+                        embedding, collection, self.section_recall_top_n, existing,
+                        doc_ids=doc_ids,
                     )
                 )
             except Exception as exc:  # pragma: no cover - 聚合索引失败不阻断 chunk 路径
@@ -212,6 +251,7 @@ class ThesisRetriever(BaseRetriever):
             return RetrievalOutcome(
                 gate_threshold=self.evidence_min_score,
                 recall_latency_ms=recall_ms,
+                score_buckets=bucket_scores([]),
             )
 
         texts = [
@@ -222,6 +262,7 @@ class ThesisRetriever(BaseRetriever):
             candidates=len(candidates),
             gate_threshold=self.evidence_min_score,
             recall_latency_ms=recall_ms,
+            score_buckets=bucket_scores(vector_scores),
         )
 
         # 1) 语义重排；失败 / 未配置 → 关键词重排降级（不抛给上层）
@@ -277,7 +318,7 @@ class ThesisRetriever(BaseRetriever):
                     metadata=dict(cand.metadata or {}, source=cand.source),
                 )
             )
-            if len(kept) >= self.rerank_top_k:
+            if len(kept) >= effective_rerank_top_k:
                 break
 
         outcome.evidence_max_score = max((c.score for c in kept), default=0.0)

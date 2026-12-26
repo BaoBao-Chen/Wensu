@@ -12,7 +12,8 @@ from sse_starlette.sse import EventSourceResponse
 from app.config import get_settings
 from app.core.llm_client import ChatMessage
 from app.core.rag_engine import RAGEngine
-from app.models.chat import ChatRequest, ChatResponse, CitationModel
+from app.db import session, utc_now
+from app.models.chat import ChatRequest, ChatResponse, CitationModel, FeedbackRequest
 from app.services import history_service
 from app.services.engine_provider import get_rag_engine
 from app.utils.logger import logger
@@ -20,7 +21,7 @@ from app.utils.logger import logger
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 # 需要按 JSON 序列化的事件（其余事件是纯文本增量）
-_JSON_EVENTS = {"citations", "retrieval", "verification", "conversation", "steps"}
+_JSON_EVENTS = {"citations", "retrieval", "verification", "conversation", "steps", "message"}
 
 # steps 事件固定的 7 个步骤 id（前端只按 id 绑定图标与顺序）
 _STEP_IDS = ["intent", "recall", "section", "rerank", "crosscheck", "conflict", "compose"]
@@ -237,7 +238,7 @@ def _discard_empty_conversation(conversation_id: Optional[str], created: bool) -
         logger.warning(f"回收空会话失败: {exc}")
 
 
-def _record_turn(
+def _persist_turn(
     *,
     conversation_id: Optional[str],
     question: str,
@@ -249,25 +250,31 @@ def _record_turn(
     no_context: bool,
     latency_ms: int,
     first_token_ms: Optional[int],
-) -> None:
-    """阶段3：把一轮问答写入 SQLite；任何异常都只记日志，不影响返回"""
+) -> Optional[dict]:
+    """把一轮问答写入 SQLite；返回 assistant 消息行（含 id / turn_index）。
+
+    任何异常都只记日志，不影响返回；落库失败时返回 None。
+    """
     if not conversation_id:
-        return
+        return None
     try:
-        history_service.record_turn(
-            question,
-            answer,
-            conversation_id=conversation_id,
-            collection=collection,
-            citations=citations,
-            retrieval=retrieval,
-            verification=verification,
-            no_context=no_context,
-            latency_ms=latency_ms,
+        retrieval_meta = {"retrieval": retrieval, "verification": verification}
+        history_service.append_message(
+            conversation_id, "user", question,
+            citations=None, retrieval=None,
+            no_context=no_context, latency_ms=latency_ms,
             first_token_ms=first_token_ms,
         )
+        assistant = history_service.append_message(
+            conversation_id, "assistant", answer,
+            citations=citations, retrieval=retrieval_meta,
+            no_context=no_context, latency_ms=latency_ms,
+            first_token_ms=first_token_ms,
+        )
+        return assistant
     except Exception as exc:  # pragma: no cover
         logger.warning(f"历史落库失败（本轮不记录）: {exc}")
+        return None
 
 
 @router.post("", response_model=ChatResponse)
@@ -292,10 +299,13 @@ def chat(
         question=payload.question,
         collection=collection,
         history=history,
+        doc_ids=payload.doc_ids,
+        deep=payload.deep,
+        force_cite=payload.force_cite,
     )
     latency_ms = int((time.perf_counter() - started) * 1000)
 
-    _record_turn(
+    _persist_turn(
         conversation_id=conversation_id,
         question=payload.question,
         answer=result.answer,
@@ -351,11 +361,12 @@ async def chat_stream(
     - event: citations     -> 引用列表 (JSON 数组，含 doc_id/section_title/page_start/chunk_id)
     - event: steps         -> 第一段步骤帧（检索阶段实时下发；生成后三步 elapsed_ms=null）
     - event: retrieval     -> 本次召回/重排过程指标 (JSON 对象)
-    - event: delta         -> 增量 token (字符串，多条)
-    - event: verification  -> 答案校验结果 (JSON 对象)
+    - event: delta          -> 增量 token (字符串，多条)
+    - event: verification   -> 答案校验结果 (JSON 对象)
+    - event: message       -> 落库后的 assistant 消息 id（JSON: {message_id, turn_index}）
     - event: steps         -> 第二段步骤回填帧（同 id 覆盖更新生成后三步的实测耗时）
-    - event: done          -> 结束标志
-    - event: error         -> 错误消息（仅在异常时出现）
+    - event: done           -> 结束标志
+    - event: error          -> 错误消息（仅在异常时出现）
     """
     settings = get_settings()
     collection = payload.collection or settings.default_collection
@@ -371,6 +382,7 @@ async def chat_stream(
         verification: Any = None
         step_timings: Any = None
         no_context = False
+        aborted = False
 
         yield _serialize({"type": "conversation", "data": {"conversation_id": conversation_id}})
         try:
@@ -378,6 +390,9 @@ async def chat_stream(
                 question=payload.question,
                 collection=collection,
                 history=history,
+                doc_ids=payload.doc_ids,
+                deep=payload.deep,
+                force_cite=payload.force_cite,
             ):
                 kind = event.get("type")
                 data = event.get("data")
@@ -413,28 +428,73 @@ async def chat_stream(
                         first_token_ms = int((time.perf_counter() - started) * 1000)
                     answer_parts.append("" if data is None else str(data))
                     yield _serialize(event)
+                elif kind == "done":
+                    # 引擎自带的 done 不透传；由路由层落库后再统一发 message + done
+                    continue
                 else:
                     yield _serialize(event)
         except Exception as exc:
             logger.exception("stream 异常")
+            aborted = True
             yield {"event": "error", "data": str(exc)}
-        finally:
-            answer = "".join(answer_parts)
-            if answer.strip() or citations:
-                _record_turn(
-                    conversation_id=conversation_id,
-                    question=payload.question,
-                    answer=answer,
-                    collection=collection,
-                    citations=citations,
-                    retrieval=retrieval,
-                    verification=verification,
-                    no_context=no_context,
-                    latency_ms=int((time.perf_counter() - started) * 1000),
-                    first_token_ms=first_token_ms,
-                )
-            else:
-                # 异常中断 / 客户端提前断开：不写历史，并回收本轮新建的空会话
-                _discard_empty_conversation(conversation_id, created)
+
+        answer = "".join(answer_parts)
+        assistant_msg: Optional[dict] = None
+        if answer.strip() or citations:
+            assistant_msg = _persist_turn(
+                conversation_id=conversation_id,
+                question=payload.question,
+                answer=answer,
+                collection=collection,
+                citations=citations,
+                retrieval=retrieval,
+                verification=verification,
+                no_context=no_context,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                first_token_ms=first_token_ms,
+            )
+        else:
+            # 异常中断 / 客户端提前断开：不写历史，并回收本轮新建的空会话
+            _discard_empty_conversation(conversation_id, created)
+
+        # 落库后的 assistant 消息 id（C-05 反馈闭环用）；在 done 之前下发
+        if assistant_msg is not None:
+            yield _serialize({
+                "type": "message",
+                "data": {
+                    "message_id": assistant_msg.get("id"),
+                    "turn_index": assistant_msg.get("turn_index"),
+                },
+            })
+        if not aborted:
+            yield {"event": "done", "data": None}
 
     return EventSourceResponse(event_generator())
+
+
+# --------------------------------------------------------------------------- #
+# C-05 消息反馈（点赞 / 点踩 / 撤销）
+# --------------------------------------------------------------------------- #
+
+messages_router = APIRouter(prefix="/api/messages", tags=["messages"])
+
+
+@messages_router.post("/{message_id}/feedback")
+def post_message_feedback(message_id: str, payload: FeedbackRequest):
+    """写 ``messages.feedback`` + ``feedback_at``；feedback=0 撤销评价并清空时间戳。"""
+    with session() as conn:
+        row = conn.execute(
+            "SELECT id FROM messages WHERE id = ?", (message_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="消息不存在")
+        feedback_at = utc_now() if payload.feedback != 0 else None
+        conn.execute(
+            "UPDATE messages SET feedback = ?, feedback_at = ? WHERE id = ?",
+            (payload.feedback, feedback_at, message_id),
+        )
+    return {
+        "message_id": message_id,
+        "feedback": payload.feedback,
+        "updated_at": feedback_at,
+    }
