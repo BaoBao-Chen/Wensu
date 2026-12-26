@@ -25,6 +25,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app import db
 from app.config import get_settings
+from app.core import compare_pipeline
 from app.core.prompt_manager import PromptManager
 from app.utils.doc_label import doc_name_from_metadata
 from app.utils.logger import logger
@@ -300,6 +301,8 @@ class CompareService:
         self._llm = llm
         self._prompt_manager = prompt_manager
         self._db_path = db_path
+        # 最近一次详情三阶段策略的内部调试信息（不进 HTTP 响应契约）
+        self._last_detail_debug: Optional[Dict[str, Any]] = None
 
     # ---- 延迟构建依赖（测试可注入替身；默认链路不在构造期触网）----
 
@@ -533,7 +536,135 @@ class CompareService:
         candidates: Dict[str, List[Candidate]],
         question: Optional[str],
     ) -> Dict[str, Any]:
-        """逐文档摘要 + 跨文档结论 / 差异点；LLM 解析失败降级为证据摘要，不抛错。"""
+        """详情生成编排：优先三阶段策略（逐篇抽取 → 对齐合并 → 汇总成稿）；
+
+        任一步失败 / 解析耗尽，整体回退到旧的单 prompt 策略；旧策略再遇
+        模型侧错误（含 402 / 网络异常）时降级为证据摘要，保证不 500。
+        """
+        try:
+            return self._analyze_detail_staged(docs, candidates, question)
+        except Exception as exc:  # noqa: BLE001 - 降级口径：旧策略兜底，不抛 500
+            logger.warning(f"[对比策略] 三阶段策略失败，回退单 prompt 策略: {exc}")
+        try:
+            return self._analyze_detail_legacy(docs, candidates, question)
+        except Exception as exc:  # noqa: BLE001 - 模型侧错误降级证据摘要，不抛 500
+            logger.warning(f"[对比策略] 单 prompt 策略亦失败，降级为证据摘要: {exc}")
+            return self._degraded_detail(docs, candidates)
+
+    def _degraded_detail(
+        self,
+        docs: List[str],
+        candidates: Dict[str, List[Candidate]],
+    ) -> Dict[str, Any]:
+        """模型不可用（402 / 网络等）时的兜底：摘要取首条证据，结论/差异留空。"""
+        summaries = {
+            doc: (cands[0].text[:120] if cands else NO_EVIDENCE_TEXT)
+            for doc, cands in candidates.items()
+        }
+        for doc in docs:
+            summaries.setdefault(doc, NO_EVIDENCE_TEXT)
+        return {"summaries": summaries, "conclusion": "", "differences": []}
+
+    def _assign_detail_refs(self, candidates: Dict[str, List[Candidate]]) -> Dict[int, Candidate]:
+        """给详情候选片段分配全局「来源 N」序号，返回 ref 索引。"""
+        ref_index: Dict[int, Candidate] = {}
+        ref_no = 0
+        for cands in candidates.values():
+            for cand in cands:
+                ref_no += 1
+                cand.ref = ref_no
+                ref_index[ref_no] = cand
+        return ref_index
+
+    def _analyze_detail_staged(
+        self,
+        docs: List[str],
+        candidates: Dict[str, List[Candidate]],
+        question: Optional[str],
+    ) -> Dict[str, Any]:
+        """三阶段策略：逐篇要点抽取 → 对齐合并（冲突标注）→ 汇总成稿。"""
+        import time as _time
+
+        self._assign_detail_refs(candidates)
+        llm = self._get_llm()
+        debug: Dict[str, Any] = {"stages": {}}
+
+        # 文档展示名（缺失回退 doc_id），透传到各阶段 prompt，避免成稿丢主语
+        doc_names: Dict[str, str] = {
+            d: (cands[0].doc_name if cands else d) for d, cands in candidates.items()
+        }
+
+        # 阶段 1：每篇文档独立抽取要点，互不干扰；单篇失败不影响其他篇
+        t1 = _time.perf_counter()
+        extract_metas: List[Dict[str, Any]] = [{} for _ in docs]
+
+        def _stage1(d: str, idx: int) -> Any:
+            return compare_pipeline.extract_doc_points(
+                llm, d, candidates.get(d, []), question,
+                doc_name=doc_names.get(d, ""), meta=extract_metas[idx],
+            )
+
+        with ThreadPoolExecutor(max_workers=min(max(len(docs), 1), 8)) as pool:
+            extractions = list(
+                pool.map(lambda ix: _stage1(ix[1], ix[0]), enumerate(docs))
+            )
+        debug["stages"]["extract_ms"] = round((_time.perf_counter() - t1) * 1000, 1)
+
+        # 阶段 2：对齐合并，冲突显式标注
+        t2 = _time.perf_counter()
+        align_meta: Dict[str, Any] = {}
+        aligned = compare_pipeline.align_points(
+            llm, extractions, docs, question, doc_names=doc_names, meta=align_meta,
+        )
+        debug["stages"]["align_ms"] = round((_time.perf_counter() - t2) * 1000, 1)
+
+        # 阶段 3：基于对齐结果汇总成稿
+        t3 = _time.perf_counter()
+        compose_meta: Dict[str, Any] = {}
+        composed = compare_pipeline.compose_detail(
+            llm, aligned, extractions, docs, question,
+            doc_names=doc_names, meta=compose_meta,
+        )
+        debug["stages"]["compose_ms"] = round((_time.perf_counter() - t3) * 1000, 1)
+
+        debug["generation_meta"] = {
+            "extract": [
+                {**m, "doc_id": d} for m, d in zip(extract_metas, docs)
+            ],
+            "align": align_meta,
+            "compose": compose_meta,
+        }
+
+        debug["conflicts"] = aligned.conflicts
+        debug["degraded_docs"] = [
+            ex.doc_id for ex in extractions if ex.degraded
+        ]
+        self._last_detail_debug = debug
+
+        summaries = composed["summaries"]
+        for doc in docs:
+            if not summaries.get(doc):
+                summaries[doc] = (
+                    candidates[doc][0].text[:120]
+                    if candidates.get(doc)
+                    else NO_EVIDENCE_TEXT
+                )
+        return {
+            "summaries": summaries,
+            "conclusion": composed["conclusion"],
+            "differences": composed["differences"],
+        }
+
+    def _analyze_detail_legacy(
+        self,
+        docs: List[str],
+        candidates: Dict[str, List[Candidate]],
+        question: Optional[str],
+    ) -> Dict[str, Any]:
+        """旧单 prompt 策略：所有篇目证据混入一个上下文，一次 LLM 调用出摘要 / 结论。
+
+        作为三阶段策略的降级兜底保留；LLM 解析失败降级为证据摘要，不抛错。
+        """
         context_blocks: List[str] = []
         ref_index: Dict[int, Candidate] = {}
         ref_no = 0

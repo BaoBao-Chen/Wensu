@@ -556,14 +556,36 @@ class TestCompareRoutes:
     # ============================================================
 
     def test_detail_returns_per_doc_evidences(self, tmp_path):
-        """详情接口：逐文档返回证据片段（正文/页码/章节/相似度）、摘要与差异点"""
+        """详情接口：三阶段策略逐篇抽取 → 对齐 → 成稿；逐篇调用，证据与摘要齐备"""
         store = FakeStore(
             {
                 "doc_03": [_res("c31", "化工仿真系统的建模与功能模块", 0.9, "doc_03")],
                 "doc_04": [_res("c41", "移动目标定位与监控方案设计", 0.85, "doc_04")],
             }
         )
-        llm_payload = json.dumps(
+        # 阶段 1：两篇各自独立抽取要点；阶段 2：对齐；阶段 3：成稿
+        stage1_03 = json.dumps(
+            {"summary": "doc_03 围绕化工仿真建模展开",
+             "points": [{"dimension": "研究内容", "fact": "化工仿真系统建模",
+                         "citations": [1]}]},
+            ensure_ascii=False,
+        )
+        stage1_04 = json.dumps(
+            {"summary": "doc_04 围绕移动目标定位展开",
+             "points": [{"dimension": "研究内容", "fact": "移动目标定位监控",
+                         "citations": [2]}]},
+            ensure_ascii=False,
+        )
+        stage2 = json.dumps(
+            {"rows": [{"dimension": "研究内容",
+                       "per_doc": {"doc_03": "化工仿真系统建模", "doc_04": "移动目标定位监控"},
+                       "citations": {"doc_03": [1], "doc_04": [2]},
+                       "conflict": False, "note": "研究对象不同"}],
+             "conclusion": "两篇方向互补",
+             "differences": ["研究对象不同"]},
+            ensure_ascii=False,
+        )
+        stage3 = json.dumps(
             {
                 "docs": [
                     {"doc_id": "doc_03", "summary": "doc_03 围绕化工仿真建模展开"},
@@ -574,7 +596,9 @@ class TestCompareRoutes:
             },
             ensure_ascii=False,
         )
-        service, llm = _make_service(store, [llm_payload], tmp_path)
+        service, llm = _make_service(
+            store, [stage1_03, stage1_04, stage2, stage3], tmp_path
+        )
 
         result = service.compare_detail(
             doc_ids=DOCS, question="两篇的研究内容与方法有何差异"
@@ -598,7 +622,13 @@ class TestCompareRoutes:
         assert by_doc["doc_03"]["summary"] == "doc_03 围绕化工仿真建模展开"
         assert result["conclusion"] == "两篇方向互补"
         assert result["differences"] == ["研究对象不同"]
-        assert llm.calls == 1
+        # 阶段 1 逐篇调用一次 + 对齐一次 + 成稿一次
+        assert llm.calls == 4
+        # 三阶段调试信息落盘在服务实例上（不进 HTTP 响应契约）
+        assert service._last_detail_debug is not None
+        assert set(service._last_detail_debug["stages"]) >= {
+            "extract_ms", "align_ms", "compose_ms"
+        }
 
     def test_detail_missing_doc_has_explicit_empty_state(self, tmp_path):
         """无证据文档：found=false、evidences 为空、摘要为明确空态文案"""
