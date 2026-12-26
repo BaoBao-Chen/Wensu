@@ -22,7 +22,8 @@ export interface StatsOverview {
   recent_documents: DocumentSummary[]
 }
 
-/** 文档状态机：pending → parsing → cleaning → chunking → embedding → indexed / failed；needs_ocr 为纯图扫描件待 OCR */
+/** 文档状态机：pending → parsing → cleaning → chunking → embedding → indexed / failed；
+ *  扫描件分支：needs_ocr → ocr_running → indexed；ocr_failed 可再次触发。 */
 export type DocStatus =
   | 'pending'
   | 'parsing'
@@ -32,6 +33,8 @@ export type DocStatus =
   | 'indexed'
   | 'failed'
   | 'needs_ocr'
+  | 'ocr_running'
+  | 'ocr_failed'
 
 /** GET /api/documents 列表项（DocumentSummary） */
 export interface DocumentSummary {
@@ -293,6 +296,113 @@ export interface FeasibilityResult {
 export interface FeasibilityRequest {
   left_doc_id: string
   right_doc_id: string
+}
+
+/** POST /api/compare/feasibility/candidates — 单个候选文档的可比性结论 */
+export interface FeasibilityCandidateItem {
+  /** 候选文档 id（不含首篇自身） */
+  doc_id: string
+  /** 是否与首篇可比；false 时前端置灰、不可选中 */
+  feasible: boolean
+  /** 合成分（[0,1]） */
+  score: number
+  /** 后端产出的中文结论理由，hover 展示 */
+  reason: string
+  /** 命中持久化缓存（分量复用，仅按当前阈值重算派生值）；旧后端可能不下发 */
+  cached?: boolean
+  /** 本次命中/未命中耗时（秒）；旧后端可能不下发 */
+  cache_age_s?: number
+}
+
+/** POST /api/compare/feasibility/candidates 响应：首篇与其余全部候选的批量结论 */
+export interface FeasibilityCandidatesResult {
+  left_doc_id: string
+  threshold: number
+  /** 本次请求全部候选是否都来自持久化缓存；旧后端可能不下发 */
+  cached?: boolean
+  /** 最旧一条候选的耗时（秒）；旧后端可能不下发 */
+  cache_age_s?: number
+  items: FeasibilityCandidateItem[]
+}
+
+/** GET /api/compare/feasibility/matrix 单对分量 + 派生结论 */
+export interface FeasibilityMatrixItem {
+  doc_a: string
+  doc_b: string
+  /** 主题质心余弦（[0,1]） */
+  cos_theme: number
+  /** 学科匹配分（[0,1]）；信号不可用时为 null */
+  discipline_agree: number | null
+  /** 术语 2-gram Jaccard 重合度（[0,1]） */
+  term_jaccard: number
+  /** 合成分（[0,1]） */
+  score: number
+  /** 是否可比 */
+  feasible: boolean
+  /** 中文结论理由 */
+  reason: string
+  /** 至少一端标签缺失时为 true（rule 派生不算 degraded） */
+  degraded: boolean
+}
+
+/** 矩阵覆盖统计 */
+export interface FeasibilityCoverage {
+  total: number
+  computed: number
+  complete: number
+  degraded: number
+  /** 至少一端为 rule 派生的对数（llm/rule 混用异质性可见） */
+  rule_pairs: number
+  /** 文档标签来源分布：llm / rule / null → 数量 */
+  source_profiles?: Record<string, number>
+  pending_tag: number
+  pending_tag_ids: string[]
+  complete_ratio: number
+}
+
+/** GET /api/compare/feasibility/matrix 整矩阵快照（进页面拉一次，切换本地派生） */
+export interface FeasibilityMatrixResult {
+  matrix_version: string
+  threshold: number
+  /** 后台预热 / 补算进行中；前端不把半成品当最终矩阵 */
+  refreshing: boolean
+  coverage: FeasibilityCoverage
+  items: FeasibilityMatrixItem[]
+}
+
+/** GET /api/documents/ocr-status — 单文档 OCR 状态（注册表状态 + 离线缓存命中标记） */
+export interface OcrDocStatus {
+  status: DocStatus
+  /** 是否已存在离线 OCR 解析缓存（page_*.md 在位，可直接复用） */
+  has_cache: boolean
+  /** 最近一次 OCR 任务句柄 */
+  ocr_job_id: string | null
+  error: string | null
+}
+
+/** GET /api/ocr/status — 云端 OCR 可达性探测结果 */
+export interface OcrCloudStatus {
+  configured: boolean
+  available: boolean
+  retryable: boolean
+  reason: string
+  provider: string
+}
+
+/** GET /api/documents/ocr-status — doc_id → OCR 状态映射 */
+export interface OcrStatusMap {
+  items: Record<string, OcrDocStatus>
+  total: number
+}
+
+/** POST /api/documents/{doc_id}/ocr 返回句柄 */
+export interface OcrTriggerResult {
+  job_id: string
+  doc_id: string
+  status: string
+  /** 命中已有进行中任务时为 true（幂等，未并排起第二个） */
+  reused: boolean
+  has_cache: boolean
 }
 
 /** POST /api/export — 导出引用项 */

@@ -154,7 +154,7 @@ class TestBuildReason:
             tag_b={"l1": "教育学", "l2": "教育心理学"},
             degraded=False,
         )
-        assert "同属教育心理学" in reason
+        assert "两篇同属教育学（教育心理学）" in reason
         assert "主题重合度 0.71" in reason
         assert "术语重合 0.34" in reason
         assert "可以对比" in reason
@@ -184,6 +184,53 @@ class TestBuildReason:
         )
         assert "主题重合度 0.20" in reason
         assert "不具备可比性" in reason
+
+    def test_tier_full_match_1_0(self):
+        reason = build_reason(
+            feasible=True, cos=0.71, disc_score=1.0, overlap=0.34,
+            tag_a={"l1": "教育学", "l2": "教育心理学"},
+            tag_b={"l1": "教育学", "l2": "教育心理学"},
+            degraded=False,
+        )
+        assert "两篇同属教育学（教育心理学）" in reason
+        assert "可以对比" in reason
+        # 全同学科不得出现“教育学 与 教育学”式自相矛盾
+        assert "教育学 与 教育学" not in reason
+
+    def test_tier_same_l1_diff_l2_0_7(self):
+        reason = build_reason(
+            feasible=False, cos=0.6638, disc_score=0.7, overlap=0.0299,
+            tag_a={"l1": "心理学", "l2": "社会心理学"},
+            tag_b={"l1": "心理学", "l2": "认知心理学"},
+            degraded=False,
+        )
+        assert "两篇同属心理学，但分属不同方向（社会心理学 / 认知心理学）" in reason
+        # 同学科簇不可比：主因归主题 / 术语不足，不归学科不同
+        assert "主题重合度 0.66" in reason
+        assert "术语重合 0.03" in reason
+        assert "不足" in reason
+        assert "学科方向不同" not in reason
+        assert "心理学与心理学" not in reason
+
+    def test_tier_close_l1_same_l2_0_35(self):
+        reason = build_reason(
+            feasible=False, cos=0.5, disc_score=0.35, overlap=0.1,
+            tag_a={"l1": "教育学", "l2": "教育心理学"},
+            tag_b={"l1": "心理学", "l2": "教育心理学"},
+            degraded=False,
+        )
+        assert "两篇分属教育学与心理学，方向相近（教育心理学）" in reason
+        assert "学科方向不同" in reason
+
+    def test_tier_cross_l1_0_0(self):
+        reason = build_reason(
+            feasible=False, cos=0.08, disc_score=0.0, overlap=0.05,
+            tag_a={"l1": "机械工程", "l2": "辊弯成型"},
+            tag_b={"l1": "心理学", "l2": "认知心理学"},
+            degraded=False,
+        )
+        assert "两篇分别属于机械工程与心理学" in reason
+        assert "学科方向不同" in reason
 
 
 # ============================================================

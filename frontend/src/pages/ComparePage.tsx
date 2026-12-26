@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   Check,
   ChevronDown,
@@ -15,9 +16,21 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react'
-import { useCompareDetail, useCompareFeasibility, useDocuments, exportRecord } from '@/api/queries'
+import {
+  useCompareDetail,
+  useCompareFeasibility,
+  useDocuments,
+  useFeasibilityMatrix,
+  exportRecord,
+} from '@/api/queries'
 import { API_BASE } from '@/api/http'
-import type { CompareEvidence, CompareDetailResult, ExportPayload, FeasibilityResult } from '@/api/types'
+import type {
+  CompareEvidence,
+  CompareDetailResult,
+  ExportPayload,
+  FeasibilityResult,
+  FeasibilityMatrixItem,
+} from '@/api/types'
 import {
   canProceedDetail,
   describeFeasibilityError,
@@ -25,6 +38,15 @@ import {
   FEASIBILITY_SIGNAL_LABELS,
   formatSignalValue,
 } from '@/lib/feasibility'
+import {
+  buildMatrixIndex,
+  deriveCandidate,
+  getPair,
+  isSelectable,
+  resolveMachine,
+  type DerivedCandidate,
+} from '@/lib/feasibilityMatrix'
+import '@/styles/compare-feasibility.css'
 
 const PLACEHOLDERS = [
   { icon: <Columns2 size={18} />, title: '维度对齐表', desc: '研究问题 / 方法 / 数据集 / 指标 / 结论 / 局限，差异单元格橙色标出' },
@@ -57,7 +79,7 @@ interface SignalRow {
   value: number | null
 }
 
-/** 04 跨文档对比：先做可比性预检，通过后 POST /api/compare/detail 逐文档展示证据卡片、摘要与差异点 */
+/** 04 跨文档对比：整矩阵本地派生候选；通过预检后 POST /api/compare/detail 逐文档展示证据卡片、摘要与差异点 */
 export function ComparePage() {
   const navigate = useNavigate()
   const { data: docs } = useDocuments({ pageSize: 100 })
@@ -73,6 +95,49 @@ export function ComparePage() {
   const [detailError, setDetailError] = useState<string | null>(null)
   const [forceDetail, setForceDetail] = useState(false)
 
+  const queryClient = useQueryClient()
+  // 整矩阵快照：进页面拉一次；切换首篇只在本地索引派生，不发逐篇请求
+  const matrixQuery = useFeasibilityMatrix()
+  const matrix = matrixQuery.data ?? null
+  const MATRIX_KEY = ['compare', 'feasibility', 'matrix'] as const
+
+  // 版本比对：挂载后 / 每次提交前各比对一次；后端矩阵版本变化则失效重拉，避免页面开着用旧结论
+  const syncMatrixVersion = useCallback(async () => {
+    try {
+      const r = await fetch(`${API_BASE}/compare/feasibility/matrix`)
+      if (!r.ok) return
+      const latest = (await r.json()) as { matrix_version?: string }
+      if (matrix && latest.matrix_version && latest.matrix_version !== matrix.matrix_version) {
+        await queryClient.invalidateQueries({ queryKey: [...MATRIX_KEY] })
+      }
+    } catch {
+      // 离线 / 接口异常不阻断交互
+    }
+  }, [matrix, queryClient])
+
+  // 挂载后比对一次版本
+  useEffect(() => {
+    void syncMatrixVersion()
+  }, [syncMatrixVersion])
+  const allDocIds = useMemo(() => (docs ?? []).map((d) => d.doc_id), [docs])
+  const index = useMemo(() => buildMatrixIndex(matrix?.items), [matrix])
+
+  // 五态状态机：EMPTY / EVALUATING / READY / SECOND_SELECTED（REFUSED 为覆盖视图）
+  const machine = resolveMachine(selected, matrix, allDocIds)
+
+  // EVALUATING 下记录被点击但未生效的意图，300ms 后给延迟提示
+  const [pendingIntent, setPendingIntent] = useState<string | null>(null)
+  const [evalHint, setEvalHint] = useState(false)
+  useEffect(() => {
+    if (machine !== 'EVALUATING') {
+      setEvalHint(false)
+      setPendingIntent(null)
+      return
+    }
+    const timer = window.setTimeout(() => setEvalHint(true), 300)
+    return () => window.clearTimeout(timer)
+  }, [machine])
+
   const feasibility = useCompareFeasibility(feasibilityInput)
 
   const feasibilityData: FeasibilityResult | null = feasibility.data ?? null
@@ -80,13 +145,41 @@ export function ComparePage() {
   const prechecking = feasibilityInput != null && feasibility.isPending
   const busy = prechecking || detailMutation.isPending
 
-  const pickIds = useMemo(() => {
-    if (selected.length > 0) return selected
-    return (docs ?? []).slice(0, 2).map((d) => d.doc_id)
-  }, [docs, selected])
+  const pickIds = selected
 
-  const toggle = (id: string) =>
-    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  /** 本地派生某篇与首篇的结论（仅选一篇时） */
+  const candFor = (id: string): DerivedCandidate | undefined => {
+    if (selected.length !== 1) return undefined
+    return deriveCandidate(index, selected[0], id)
+  }
+
+  const toggle = (id: string) => {
+    // EVALUATING：其余卡片禁选，点击不改 selection，仅记录意图
+    if (machine === 'EVALUATING') {
+      setPendingIntent(id)
+      return
+    }
+    if (selected.includes(id)) {
+      // 取消：回到 EMPTY；不清矩阵缓存，再选直接进 READY
+      setSelected((prev) => prev.filter((x) => x !== id))
+      return
+    }
+    if (selected.length >= 2) return
+    // 首篇已选中后，只有矩阵明确判为可比的卡片可点
+    if (selected.length === 1 && !isSelectable(candFor(id))) return
+    setSelected((prev) => [...prev, id])
+  }
+
+  const highlightActive = machine === 'READY'
+  const canSubmit = pickIds.length >= 2 && !busy
+  const submitHint =
+    selected.length === 0
+      ? '请先选择第一篇文档'
+      : machine === 'EVALUATING'
+        ? '正在计算可比性，稍后再试'
+        : selected.length === 1
+          ? '请再选一篇可对比文档'
+          : ''
 
   const runDetail = async () => {
     if (pickIds.length < 2) return
@@ -105,8 +198,9 @@ export function ComparePage() {
     setDetailError(null)
     setFeasibilityError(null)
     setForceDetail(force)
+    // 提交前再比对一次矩阵版本；后端 refresh 过则先重拉，避免用旧结论预检
+    await syncMatrixVersion()
     if (force) {
-      // 次按钮：绕过预检直接查看详情
       await runDetail()
       return
     }
@@ -164,18 +258,36 @@ export function ComparePage() {
     }
   }
 
-  const signalRows: SignalRow[] = useMemo(() => {
-    if (!feasibilityData) return []
-    return [
-      { key: 'topic_cosine', label: FEASIBILITY_SIGNAL_LABELS.topic_cosine, value: feasibilityData.components.topic_cosine },
-      { key: 'discipline_match', label: FEASIBILITY_SIGNAL_LABELS.discipline_match, value: feasibilityData.components.discipline_match },
-      { key: 'term_overlap', label: FEASIBILITY_SIGNAL_LABELS.term_overlap, value: feasibilityData.components.term_overlap },
-    ]
-  }, [feasibilityData])
+  // 选中两篇的矩阵结论（拒绝态 / 信号行的兜底来源）
+  const pairVerdict: FeasibilityMatrixItem | undefined =
+    selected.length === 2 ? getPair(index, selected[0], selected[1]) : undefined
 
-  const degradedNote = feasibilityData ? degradedNoteText(feasibilityData.degraded) : null
+  const signalRows: SignalRow[] = useMemo(() => {
+    if (feasibilityData) {
+      return [
+        { key: 'topic_cosine', label: FEASIBILITY_SIGNAL_LABELS.topic_cosine, value: feasibilityData.components.topic_cosine },
+        { key: 'discipline_match', label: FEASIBILITY_SIGNAL_LABELS.discipline_match, value: feasibilityData.components.discipline_match },
+        { key: 'term_overlap', label: FEASIBILITY_SIGNAL_LABELS.term_overlap, value: feasibilityData.components.term_overlap },
+      ]
+    }
+    if (pairVerdict) {
+      return [
+        { key: 'topic_cosine', label: FEASIBILITY_SIGNAL_LABELS.topic_cosine, value: pairVerdict.cos_theme },
+        { key: 'discipline_match', label: FEASIBILITY_SIGNAL_LABELS.discipline_match, value: pairVerdict.discipline_agree },
+        { key: 'term_overlap', label: FEASIBILITY_SIGNAL_LABELS.term_overlap, value: pairVerdict.term_jaccard },
+      ]
+    }
+    return []
+  }, [feasibilityData, pairVerdict])
+
+  const degradedNote = feasibilityData
+    ? degradedNoteText(feasibilityData.degraded)
+    : pairVerdict
+      ? degradedNoteText(pairVerdict.degraded)
+      : null
 
   const hasResult = detail && detail.docs.length > 0
+  const matrixRefreshing = matrix?.refreshing ?? false
 
   return (
     <section className="view cmp-view">
@@ -222,10 +334,31 @@ export function ComparePage() {
         {(docs ?? []).length === 0 && <span className="cmp-empty">暂无可选文档</span>}
         {(docs ?? []).map((p) => {
           const on = pickIds.includes(p.doc_id)
+          const cand = candFor(p.doc_id)
+          const blocked = highlightActive && cand?.state === 'blocked'
+          const unknown = highlightActive && cand?.state === 'unknown'
+          const cls = [
+            'pick',
+            on ? 'on' : '',
+            highlightActive && !on && cand != null
+              ? cand.state === 'feasible'
+                ? 'pick--feasible'
+                : cand.state === 'blocked'
+                  ? 'pick--blocked'
+                  : 'pick--unknown'
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+          const reason = cand?.reason
           return (
             <div
               key={p.doc_id}
-              className={`pick ${on ? 'on' : ''}`}
+              className={cls}
+              data-reason={blocked || unknown ? reason : undefined}
+              title={blocked || unknown ? reason : undefined}
+              aria-disabled={blocked || unknown || machine === 'EVALUATING' || undefined}
+              aria-pressed={on || undefined}
               onClick={() => toggle(p.doc_id)}
             >
               <span className="cb">
@@ -245,6 +378,13 @@ export function ComparePage() {
         </span>
       </div>
 
+      {machine === 'EVALUATING' && evalHint && (
+        <div className="cmp-eval-hint" role="status">
+          <Loader2 size={13} className="spin" />
+          正在后台计算可比性，候选卡片稍后解锁{pendingIntent ? `（已记录待选：${pendingIntent.slice(0, 8)}…）` : ''}
+        </div>
+      )}
+
       <div className="cmp-question-row">
         <input
           className="cmp-question"
@@ -255,11 +395,16 @@ export function ComparePage() {
         <button
           className="btn primary cmp-run"
           onClick={() => void runCompare()}
-          disabled={pickIds.length < 2 || busy}
+          disabled={!canSubmit || machine === 'EVALUATING'}
         >
           {detailMutation.isPending ? <Loader2 size={16} className="spin" /> : <Columns2 size={16} />}
-          开始对比
+          {selected.length === 0 ? '请先选择第一篇文档' : selected.length === 1 ? '请再选一篇文档' : '开始对比'}
         </button>
+        {submitHint && (
+          <span className="cmp-run-hint" role="status">
+            {submitHint}
+          </span>
+        )}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '6px 0 16px' }}>
@@ -268,12 +413,15 @@ export function ComparePage() {
             ? `命中片段 ${detail!.docs.reduce((n, d) => n + d.evidence_count, 0)} 段`
             : refused
               ? '未通过可比性预检'
-              : '对比结果待后端返回'}
+              : matrixRefreshing
+                ? '矩阵正在补算，部分候选暂不可选'
+                : '对比结果待后端返回'}
         </span>
         {!hasResult && (
           <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-            结果依赖 <code style={{ fontFamily: 'var(--mono)' }}>POST /api/compare/feasibility</code> 与{' '}
-            <code style={{ fontFamily: 'var(--mono)' }}>POST /api/compare/detail</code> 的逐文档证据、摘要与差异点。
+            候选结论来自整矩阵快照{' '}
+            <code style={{ fontFamily: 'var(--mono)' }}>GET /api/compare/feasibility/matrix</code>
+            {matrix?.matrix_version ? `（v${matrix.matrix_version.slice(0, 8)}）` : ''}
           </span>
         )}
       </div>

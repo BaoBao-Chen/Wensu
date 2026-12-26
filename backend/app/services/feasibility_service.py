@@ -221,28 +221,49 @@ def build_reason(
     tag_b: Optional[Dict[str, Any]],
     degraded: bool,
 ) -> str:
-    """生成中文人话结论。"""
+    """生成中文人话结论。
+
+    学科头按 ``disc_score`` 四档：1.0 全同 / 0.7 同 l1 不同 l2 / 0.35 跨 l1 同 l2 / 0.0 跨 l1。
+    不可比时主因据实：同学科簇归给主题 / 术语重合不足，跨学科才归给学科方向不同。
+    """
     cos_s = f"主题重合度 {cos:.2f}"
     over_s = f"术语重合 {overlap:.2f}"
 
-    if tag_a and tag_b:
-        l1_a, l1_b = str(tag_a.get("l1") or "未识别学科"), str(tag_b.get("l1") or "未识别学科")
+    if tag_a and tag_b and disc_score is not None:
+        l1_a = str(tag_a.get("l1") or "未识别学科").strip() or "未识别学科"
+        l1_b = str(tag_b.get("l1") or "未识别学科").strip() or "未识别学科"
         l2_a = str(tag_a.get("l2") or "").strip()
-        if feasible:
-            group = l2_a or l1_a
-            head = f"两篇同属{group}"
-            body = f"{cos_s}、{over_s}"
-            tail = "可以对比"
+        l2_b = str(tag_b.get("l2") or "").strip()
+
+        if disc_score == 1.0:
+            head = f"两篇同属{l1_a}（{l2_a or l1_a}）"
+        elif disc_score == 0.7:
+            head = (
+                f"两篇同属{l1_a}，但分属不同方向"
+                f"（{l2_a or '未细分方向'} / {l2_b or '未细分方向'}）"
+            )
+        elif disc_score == 0.35:
+            head = f"两篇分属{l1_a}与{l1_b}，方向相近（{l2_a or l1_a}）"
         else:
             head = f"两篇分别属于{l1_a}与{l1_b}"
-            body = cos_s
-            tail = "不具备可比性"
+
+        if feasible:
+            body = f"{cos_s}、{over_s}"
+            tail = "可以对比"
+            reason = f"{head}，{body}，{tail}。"
+        else:
+            same_l1 = disc_score in (1.0, 0.7)
+            if same_l1:
+                tail = f"{cos_s}、{over_s}不足，不具备可比性"
+            else:
+                tail = f"学科方向不同，{cos_s}、{over_s}，不具备可比性"
+            reason = f"{head}，{tail}。"
     else:
         body = f"{cos_s}、{over_s}"
         head = "两篇文档"
         tail = "可以对比" if feasible else "不具备可比性"
+        reason = f"{head}，{body}，{tail}。"
 
-    reason = f"{head}，{body}，{tail}。"
     if degraded:
         reason += "（学科标签暂不可用，按主题与术语信号判断）"
     return reason

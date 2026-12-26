@@ -8,6 +8,7 @@ import { API_BASE, API_MODE, request, requestBlob, requestFormData } from './htt
 import { getStream, postStream, type StreamHandlers } from './sse'
 import { startMockStream } from './mock'
 import { normalizeChapterTree, type RawChapter } from '@/lib/chapters'
+import { fetchOcrCloud, fetchOcrStatus, triggerOcr } from './ocr'
 import type {
   ChapterNode,
   ComparisonResult,
@@ -17,9 +18,13 @@ import type {
   DeleteDocumentResult,
   DocumentSummary,
   ExportPayload,
+  FeasibilityMatrixResult,
   FeasibilityResult,
   HealthInfo,
   JobHandle,
+  OcrCloudStatus,
+  OcrStatusMap,
+  OcrTriggerResult,
   PageEnvelope,
   StatsOverview,
 } from './types'
@@ -211,6 +216,23 @@ export function useCompareFeasibility(
   })
 }
 
+/**
+ * 整矩阵快照（GET /api/compare/feasibility/matrix）。
+ * 进页面拉一次全量有序对；切首篇只在本地索引派生候选，不再发逐篇请求。
+ * ``matrix_version`` 由后端随数据返回；数据版本变化时 react-query 按 key 重拉。
+ */
+export function useFeasibilityMatrix() {
+  return useQuery<FeasibilityMatrixResult>({
+    queryKey: ['compare', 'feasibility', 'matrix'],
+    queryFn: async () => {
+      if (API_MODE === 'mock') throw new Error('未连接后端：可比性矩阵未启用')
+      return request<FeasibilityMatrixResult>('/compare/feasibility/matrix', { method: 'GET' })
+    },
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
+}
+
 /** 浏览器触发文件下载（objectURL 一次性回收） */
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
@@ -316,6 +338,33 @@ export function useDeleteDocument() {
     mutationFn: async ({ docId }) =>
       request<DeleteDocumentResult>(`/documents/${docId}`, { method: 'DELETE' }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['documents'] }),
+  })
+}
+
+/** 文档 OCR 状态映射（status + 离线缓存命中标记） */
+export function useOcrStatus() {
+  return useQuery<OcrStatusMap>({
+    queryKey: ['documents', 'ocr-status'],
+    queryFn: fetchOcrStatus,
+  })
+}
+
+/** 云端 OCR 可达性探测（按钮置灰 + 中文原因侧注） */
+export function useOcrCloud() {
+  return useQuery<OcrCloudStatus>({
+    queryKey: ['ocr', 'cloud-status'],
+    staleTime: 10_000,
+    queryFn: fetchOcrCloud,
+  })
+}
+
+/** 显式触发 OCR；成功后刷新文档列表与 OCR 状态映射 */
+export function useTriggerOcr() {
+  const queryClient = useQueryClient()
+  return useMutation<OcrTriggerResult, Error, { docId: string }>({
+    mutationFn: async ({ docId }) => triggerOcr(docId),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ['documents', 'ocr-status'] }),
   })
 }
 
