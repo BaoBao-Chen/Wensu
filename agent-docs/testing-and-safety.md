@@ -14,7 +14,7 @@ uv run pytest tests -q -x       # 定位问题时失败即停
 ```
 - 后端测试设计为**离线 mock 友好**（LLM/嵌入/向量库在测试内 mock，不依赖真实外网 API 也能跑）。
 - 部分集成路径若发起真实 Rerank 请求，401/超时按设计降级为向量序，不应导致测试 500；如果离线跑出现意外外网挂起，检查是不是有代码绕过了 mock 去读真实 `EMBEDDING_API_KEY`。
-- 依赖变更后除了跑测试，还要确认 `backend/requirements*.txt` 是用 `make export-requirements` 重新生成的。
+- 依赖变更后除了跑测试，还要确认只通过 `uv add` / `uv remove` / `uv sync` 更新了 `pyproject.toml` 与 `uv.lock`；仓库不生成也不提交任何 `requirements*.txt`。
 
 ### 前端（根目录或 `frontend/` 下，走 Corepack pnpm）
 ```bash

@@ -26,15 +26,15 @@
   - 加运行时依赖：`uv add 包名`（测试依赖加 `--dev`）；移除依赖：`uv remove 包名`
   - 同步环境：`uv sync`
   - 运行脚本/测试/服务：一律用 `uv run ...`（例如 `cd backend && uv run pytest tests -q`），不要激活虚拟环境后裸跑 `python`。
-- **Python 解释器由 uv 自动托管**：`backend/pyproject.toml` 限定 `requires-python = ">=3.10,<3.12"`，uv 会自动下载托管 Python 3.11。不要让用户手动装 Python，也不要改成适配系统 Python 3.13（`numpy==1.26.4`、`chromadb` 等锁定版本在 3.13 无预编译 wheel）。
+- **Python 解释器由 uv 自动托管（精确版本严格对齐本机）**：本机 `.venv` 实际运行的是 uv 托管的 **Python `3.11.18`**（`backend/pyproject.toml` 声明 `requires-python = ">=3.10,<3.12"`，当前锁定使用 `3.11.18`）。不要用系统 Python 3.13 建环境（`numpy==1.26.4`、`chromadb` 等锁定版本在 3.13 无预编译 wheel），也不要让用户手动装 Python。
 
-### 2. requirements.txt 严禁手改，只能 uv 导出
-- 不要手动编辑 `backend/requirements.txt` 或 `backend/requirements-dev.txt`（加包、改版本、加注释都不行）。
-- 生成方式：在仓库根目录执行 `make export-requirements`（内部走 `uv export`，参数见 `agent-docs/dev-workflow.md`）。依赖唯一来源是 `pyproject.toml` + `uv.lock`。
+### 2. 依赖彻底只靠 pyproject.toml + uv.lock（无 requirements 文件）
+- 后端依赖声明与版本锁定的唯一来源是 **`backend/pyproject.toml` + `backend/uv.lock`**。
+- 仓库**不生成、不提交、不维护** `requirements*.txt`（已连同 Makefile 导出 target 一并移除）；严禁手写或导出 requirements 文件，严禁 `pip install` 或绕过声明的 `uv pip install`。
 
 ### 3. Node 由 fnm 管理 + 前端包管理只允许 Corepack pnpm
 - **Node 版本统一由 fnm 按 `frontend/.node-version`（当前 `22.23.2`）管理**：Node 只服务前端，版本文件放前端目录内；fnm 的向上查找对进入 `frontend/` 的终端生效，脚本直接读该文件。
-  - 人只需备齐 **Git、Make、uv、fnm** 四样基础工具；不要叫人去 nodejs.org 手动下载 Node 安装包（Python 由 uv 托管、Node 由 fnm 托管、pnpm 由 Node 22 自带 Corepack 提供）。
+  - 人只需备齐 **Git、Make、uv、fnm** 四样基础工具；不要叫人去 nodejs.org 手动下载 Node 安装包（Python `3.11.18` 由 uv 托管、Node `v22.23.2`（`22.23.2`）由 fnm 托管、pnpm `11.22.0` 由该 Node 自带 Corepack 提供）。
   - Makefile（`$(NODE)`/`$(PNPM)`）与 `scripts/dev.py` 统一经 `scripts/fnm_node.py` 解析 fnm 对应版本的真实 `node.exe` 与自带 `corepack.js`（执行 `"<node.exe>" "<corepack.js>" pnpm ...`），不依赖当前终端是否加载了 `fnm env`。
   - **绝不污染用户本机 fnm 环境**：严禁执行 `fnm default` 改默认版本、`corepack enable` 往 fnm 目录写 shim、往 `%APPDATA%\fnm` 手动塞文件或擅自改用户 `$PROFILE`；缺对应版本时 `scripts/fnm_node.py` 会在子进程内自动 `fnm install` 补齐。
   - **不要换用 Node 25+/26 跑项目**：Node 25 起官方不再内置 Corepack（实测 `v26.7.0` 目录无 `corepack.js`）。
@@ -47,7 +47,7 @@
 - 各工具下载镜像源（PyPI、托管 Python、Node 二进制、pnpm registry）与 git 代理方案见 **`agent-docs/toolchain-and-mirrors.md`**（均已实测可达，严禁擅自改用户全局 `.gitconfig` / `.npmrc` 或持久化环境变量去污染其他项目）。
 
 ### 4. Make 是标准工作流入口
-- 根目录 `Makefile` 封装了 `setup`、`init-env`、`start`、`stop`、`test`、`test-backend`、`test-frontend`、`typecheck`、`lint`、`build`、`export-requirements`、`doctor`、`clean`。
+- 根目录 `Makefile` 封装了 `setup`/`install`、`sync`、`lock`、`init-env`、`start`/`stop`、`test`/`test-backend`/`test-frontend`、`typecheck`、`lint`、`build`、`doctor`、`clean`。
 - 能用 `make <target>` 的走 Makefile；修改 Makefile 必须兼容 **Windows GNU Make（默认 `cmd.exe`，无 bash 语法）** 和 Linux/macOS。
 
 ### 5. 严禁假实现、假数据、假测试糊弄验收
@@ -78,7 +78,6 @@ make stop                 # 停掉归属本项目的进程树并确认端口释�
 make test                 # 后端 pytest 全量 + 前端 vitest 全量
 make typecheck            # 前端 tsc --noEmit
 make build                # 前端 real 模式构建（含 tsc + assert-real）
-make export-requirements  # 用 uv export 生成 requirements（绝不手改）
 ```
 
 前端脚本优先通过根目录 `make` target 执行（内部自动走 fnm Node + `corepack.js`），手动跑法与 `agent-docs/dev-workflow.md` 一致。

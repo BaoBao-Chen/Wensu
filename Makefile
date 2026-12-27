@@ -21,7 +21,7 @@ export VITE_PROXY_TARGET := http://127.0.0.1:8000
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install setup sync lock export-requirements env init-env \
+.PHONY: help install setup sync lock init-env \
         backend frontend dev-backend dev-frontend start stop \
         test test-backend test-frontend typecheck lint build \
         clean doctor
@@ -30,7 +30,6 @@ help:
 	@echo WenSu Makefile targets:
 	@echo   make setup / install   安装全部依赖（后端 uv sync + 前端 pnpm install --frozen-lockfile）
 	@echo   make lock              重新生成后端 uv.lock（修改 backend/pyproject.toml 后执行）
-	@echo   make export-requirements 用 uv export 导出 requirements.txt / requirements-dev.txt（不手改）
 	@echo   make init-env          首次初始化配置文件（复制 .env.example 为 .env / .env.local，不覆盖已有）
 	@echo   make backend           前台启动后端 FastAPI  http://127.0.0.1:8000
 	@echo   make frontend          前台启动前端 Vite    http://127.0.0.1:5173
@@ -54,10 +53,6 @@ sync:
 
 lock:
 	cd backend && $(UV) lock
-
-export-requirements:
-	cd backend && $(UV) export --format requirements-txt --no-dev --no-emit-project --no-hashes -o requirements.txt
-	cd backend && $(UV) export --format requirements-txt --group dev --no-default-groups --no-emit-project --no-hashes -o requirements-dev.txt
 
 init-env:
 	cd backend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('backend env ready')"

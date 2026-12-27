@@ -4,7 +4,7 @@
 文溯 WenSu 是面向毕业设计论文场景的 RAG 文献问答与跨文档对比系统：上传 PDF/Word 论文，按章节解析（扫描件离线走 PaddleOCR-VL 预处理），做向量检索 + 语义重排 + 证据门槛拒答，答案逐句标注原文出处；支持章节自动总结、跨文档对比（当前产品定义：**只输出对比结论**）、会话历史管理与导出。
 
 ## 2. 技术栈
-- **后端**：Python（uv 托管 3.11，`requires-python = ">=3.10,<3.12"`）+ FastAPI + Uvicorn + SQLite（业务持久化）+ ChromaDB（向量持久化）+ LangChain LCEL（编排，`LANGCHAIN_ENABLED` 控制，false 回退检索直连链路）+ httpx/OpenAI 兼容客户端。
+- **后端**：Python（uv 托管 **3.11.18**，严格对齐本机 `.venv` 版本；`requires-python = ">=3.10,<3.12"`）+ FastAPI + Uvicorn + SQLite（业务持久化）+ ChromaDB（向量持久化）+ LangChain LCEL（编排，`LANGCHAIN_ENABLED` 控制，false 回退检索直连链路）+ httpx/OpenAI 兼容客户端。
 - **前端**：React 18 + TypeScript + Vite 6 + Tailwind CSS 3 + Radix UI + TanStack Query + Zustand + React Router 6 + `react-markdown`（`remark-gfm`）。
 - **外部模型服务**（OpenAI 兼容协议，走 `.env` 配置）：
   - 主 LLM：OpenAI 兼容端点（模型名与地址以本地 `.env` 的 `LLM_MODEL` / `LLM_BASE_URL` 为准，`.env.example` 默认 DeepSeek `https://api.deepseek.com/v1`）。
@@ -30,8 +30,7 @@ Wensu/
 ├── agent-docs/              # Agent 专题文档（进 Git）
 │   └── docs/design/index.html # UI 视觉参考原型（只参考视觉风格；早期对比维度表设计已废弃）
 ├── backend/                 # FastAPI 后端
-│   ├── pyproject.toml / uv.lock # 依赖唯一来源（uv 管理）
-│   ├── requirements*.txt        # uv export 自动生成（禁手改）
+│   ├── pyproject.toml / uv.lock # 依赖唯一来源（uv 管理，无 requirements 文件）
 │   ├── .env / .env.example      # 密钥与模型配置（.env 永不入库）
 │   ├── app/
 │   │   ├── main.py          # FastAPI 装配入口

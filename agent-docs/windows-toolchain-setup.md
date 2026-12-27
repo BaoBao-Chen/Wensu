@@ -45,15 +45,15 @@ uv 可执行文件默认放进 `%USERPROFILE%\.local\bin` 并加入 PATH。**装
 ```powershell
 $env:Path = "$HOME\.local\bin;$env:Path"
 ```
-uv 无需额外初始化，它自己管理 Python 解释器，**不需要系统预装 Python**。本项目的 `backend/pyproject.toml` 要求 `requires-python = ">=3.10,<3.12"`，后端虚拟环境由 uv 自动使用托管 Python **3.11**。
+uv 无需额外初始化，它自己管理 Python 解释器，**不需要系统预装 Python**。本项目的 `backend/pyproject.toml` 要求 `requires-python = ">=3.10,<3.12"`，后端虚拟环境由 uv 自动使用托管 Python **3.11.18**。
 
 ### 验证
 ```powershell
 uv --version
 ```
-预期 `uv 0.x.x`（建议不低于 0.11）。如需手动验证 uv 下载托管 Python 的能力，用与项目兼容的 3.11 验证即可（不要拿 3.12/3.13 去建项目后端环境）：
+预期 `uv 0.x.x`（本项目本机开发基线实测 uv 版本为 `0.13.13`）。如需手动验证 uv 下载托管 Python 的能力，用与项目完全一致的精确版本 3.11.18 验证（不要拿 3.12/3.13 去建项目后端环境）：
 ```powershell
-uv python install 3.11
+uv python install 3.11.18
 uv python list --only-installed
 ```
 
@@ -130,7 +130,7 @@ make --version
 ```powershell
 make doctor
 ```
-`make doctor` 会一次性确认 `make`、fnm 及其解析出的 Node 22、pnpm 11.22.0、uv、托管 Python 3.11 全部就绪（缺 Node 版本时 `make doctor` 内部会自动用镜像补装对应版本）。
+`make doctor` 会一次性确认 `make`、fnm 及其解析出的 Node 22.23.2（v22.23.2）、pnpm 11.22.0、uv 0.13.13、托管 Python 3.11.18 全部就绪（缺 Node 版本时 `make doctor` 内部会自动用镜像补装对应版本）。
 
 ## 常见问题速查
 

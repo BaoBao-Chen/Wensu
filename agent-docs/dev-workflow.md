@@ -7,9 +7,9 @@
 | Git | 版本控制、提交与回退保护 | 仓库 remote：`https://github.com/BaoBao-Chen/Wensu.git` |
 | Make | 项目标准命令入口（`Makefile`） | Windows 下用户本地为 GNU Make 4.4.1 |
 | uv | Python 解释器托管 + 后端依赖/锁文件管理 | 禁止 Conda 另起环境，禁止 pip |
-| `fnm` | Node.js 版本管理器，按 `frontend/.node-version`（当前 `22.23.2`）提供 Node | Node 22 自带 Corepack 提供锁定版 pnpm；Make 命令自动经 `scripts/fnm_node.py` 调用 |
+| `fnm` | Node.js 版本管理器，按 `frontend/.node-version`（当前 `22.23.2`）提供 Node | Node `v22.23.2`（`22.23.2`）自带 Corepack 提供锁定版 pnpm `11.22.0`；Make 命令自动经 `scripts/fnm_node.py` 调用 |
 
-不需要真人手动装 Python 或 Node：Python 由 uv 按 `backend/pyproject.toml` 的 `requires-python = ">=3.10,<3.12"` 自动下载托管（实测自动选用托管 3.11.x，不要用系统 Python 3.13 建虚拟环境）；Node 由 fnm 按 `frontend/.node-version` 安装（缺版本时 `scripts/fnm_node.py` 会自动 `fnm install`）。pnpm 由 Node 22 自带 Corepack 提供，无需单独全局安装。各工具下载镜像源与 git 代理配置见 `agent-docs/toolchain-and-mirrors.md`。
+不需要真人手动装 Python 或 Node：Python 由 uv 托管，当前严格对齐本机 `.venv` 实跑版本 **Python `3.11.18`**（`backend/pyproject.toml` 声明 `requires-python = ">=3.10,<3.12"`，不要用系统 Python 3.13 建虚拟环境）；Node 由 fnm 按 `frontend/.node-version` 安装并使用 **`22.23.2`（`v22.23.2`）**（缺版本时 `scripts/fnm_node.py` 会自动 `fnm install` 该精确版本）。pnpm 由该 Node 自带 Corepack 提供，锁定 **`11.22.0`**，无需单独全局安装。各工具下载镜像源与 git 代理配置见 `agent-docs/toolchain-and-mirrors.md`。
 
 ## 2. “糊弄命令” vs “业界标准命令”对照表（红线执行）
 
@@ -17,26 +17,23 @@
 |---|---|---|
 | 后端临时加个库试试 | `pip install xxx` / `python -m pip install xxx` / `uv pip install xxx` | `cd backend && uv add xxx`（测试库加 `--dev`），自动更新 `pyproject.toml` + `uv.lock` |
 | 移除后端依赖 | 手改 `pyproject.toml` 后直接用 `pip uninstall` | `cd backend && uv remove xxx` |
-| 同步后端环境 | `pip install -r requirements.txt` 装进未知 Python | `cd backend && uv sync`（严格按 `uv.lock` 同步） |
+| 同步后端环境 | `pip install` 装进未知 Python 或绕过锁文件手装 | `cd backend && uv sync`（严格按 `uv.lock` 同步） |
 | 跑后端测试/脚本 | 激活别的环境裸跑 `pytest` 或系统 `python` | `cd backend && uv run pytest tests -q` / `uv run python -m ...` |
-| 改 requirements | 手动加一行包名、改版本号、加注释 | 先 `uv add` 改声明，再根目录 `make export-requirements` |
+| 维护依赖声明 | 手写/维护 `requirements*.txt` 或手改 `uv.lock` | 只用 `uv add` / `uv remove` / `uv lock`，以 `pyproject.toml` + `uv.lock` 为唯一依据 |
 | 前端装依赖 | 使用 `npm` / `yarn` 装包，或用 npm 全局安装（带 `-g` / `--global` 参数）pnpm 等任何包 | 根目录 `make setup` / `make install`（自动经 fnm Node 调 `corepack.js pnpm install --frozen-lockfile`） |
 | 前端加依赖 | `npm install xxx`（生成 `package-lock.json`） | 在已加载 `fnm env` 的前端终端执行 `cd frontend && corepack pnpm add xxx`（dev 依赖加 `-D`），或调用 `scripts/fnm_node.py` 解析出的 pnpm 命令，并提交 `pnpm-lock.yaml` |
 | 前端跑测试/构建 | 随便找个 mock 模式跑 `vite build` 充数 | `make test-frontend` / `make typecheck` / `make build`（带 real 门禁） |
 | 后台启动项目 | 手写临时 `.ps1`、同时开多个 uvicorn `--reload` | `make start`（内部 `scripts/dev.py` 单实例管理） |
 | 停止项目 | 凭猜 `taskkill /IM python.exe /F` 杀掉所有 Python（包括无关程序） | `make stop`（只杀归属本项目的进程树） |
 
-> `uv export` 标准参数（已封装进 Makefile `export-requirements`，不要手写改 requirements）：
-> - 运行时：`cd backend && uv export --format requirements-txt --no-dev --no-emit-project --no-hashes -o requirements.txt`
-> - 含开发组：`cd backend && uv export --format requirements-txt --group dev --no-default-groups --no-emit-project --no-hashes -o requirements-dev.txt`
-> - 重新导出后用 `git diff backend/requirements*.txt` 核对变更范围，确认与 `uv.lock` 一致后提交。
+> 仓库彻底只靠 `backend/pyproject.toml` 与 `backend/uv.lock` 管理后端依赖，不导出、不维护任何 `requirements*.txt` 文件。
 
 ## 3. 根 Makefile 编写微操（Windows 无 bash 环境也能跑）
 本机 Windows 上 GNU Make 默认 shell 是 **`cmd.exe`**，没有 `sh`/`bash`：
 1. **不要写 bash 语法**：禁止 `export VAR=...`（shell 语句）、`VAR=val cmd` 前缀赋值、`$(shell ...)` 里依赖 bash、`if [ ... ]`、反斜杠管道符 bash 语法。统一用 `cd 子目录 && 命令`。
 2. **环境变量用 GNU Make 自己的 `export` 指令**：在 Makefile 顶部写 `export VITE_API_MODE := real`，这样所有子进程（无论 cmd 还是 sh）都能继承。
 3. **`@echo` 避免英文双引号**：在 Windows `cmd.exe` 下 `@echo "中文"` 有时会把双引号原样打印出来，且括号/特殊字符容易触发解析问题；用 `@echo   make xxx  中文说明` 纯文本即可。
-4. 变量默认值支持外部覆盖：`UV ?= uv`、`NODE ?= $(shell ... fnm_node.py node)`、`PNPM ?= $(shell ... fnm_node.py pnpm)`、`BACKEND_PORT ?= 8000`。默认 `PNPM` 展开为 `"<fnm node.exe>" "<corepack.js>" pnpm`（见 `scripts/fnm_node.py`），在任意非交互终端和 cmd 下都能稳定找到 fnm 的 Node 22 与其内置 pnpm，不依赖 `fnm env` hook，也不改用户的 `fnm default`。一般无需手动覆盖；如确有特殊需求可临时 `make PNPM=... <target>`。
+4. 变量默认值支持外部覆盖：`UV ?= uv`、`NODE ?= $(shell ... fnm_node.py node)`、`PNPM ?= $(shell ... fnm_node.py pnpm)`、`BACKEND_PORT ?= 8000`。默认 `PNPM` 展开为 `"<fnm node.exe>" "<corepack.js>" pnpm`（见 `scripts/fnm_node.py`），在任意非交互终端和 cmd 下都能稳定找到 fnm 的 Node `22.23.2` 与其内置 pnpm，不依赖 `fnm env` hook，也不改用户的 `fnm default`。一般无需手动覆盖；如确有特殊需求可临时 `make PNPM=... <target>`。
 
 ## 4. `scripts/dev.py` 启停设计与排障原理
 - **启动 `start`**：

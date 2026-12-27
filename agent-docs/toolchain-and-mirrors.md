@@ -8,7 +8,7 @@
 
 1. **不污染用户全局配置**：项目能自动做的事，全部放在仓库文件（`pyproject.toml`、`frontend/.node-version`、`Makefile` 变量、`scripts/fnm_node.py`）或**当前子进程环境变量**里完成。绝不擅自改用户全局 `~/.gitconfig`、fnm 的 `default` 别名、`corepack` 全局 shim 或 `~/.npmrc` 的 `prefix`。
 2. **克隆到新机器先探测，别盲抄本机路径和端口**：不同电脑的安装路径、代理端口都不一样。下面给出的 `127.0.0.1:7897` 只是当前维护机正在运行的代理端口（已实测处于 LISTEN 状态），**换一台没开该代理软件的电脑直接抄会全部连不上**。
-3. **基础必装工具就四样**：Git、Make、uv、fnm。Python 3.11 由 uv 自动下载托管；Node.js 22 由 fnm 自动安装；pnpm 由 Node 22 自带的 Corepack 提供——这三样都不需要人手动下载安装包。
+3. **基础必装工具就四样**：Git、Make、uv、fnm。Python 3.11.18 由 uv 自动下载托管；Node.js 22.23.2 由 fnm 自动安装；pnpm 由 Node 22.23.2 自带的 Corepack 提供——这三样都不需要人手动下载安装包。
 4. **包管理器纪律不变**：前端只用 pnpm（经 Corepack），严禁用其他包管理器安装依赖或全局安装任何包（含全局安装 pnpm 本身），严禁生成 `package-lock.json` / `yarn.lock`。
 
 ---
@@ -17,7 +17,7 @@
 
 ### 1.1 项目的固定约定
 - **`frontend/.node-version`** 固定为 **`22.23.2`**（已入 Git）。Node 是前端运行时，所以版本文件放在 `frontend/` 下：fnm 的 `--use-on-cd` 在进入 `frontend/` 时会向上命中它；项目脚本由 `scripts/fnm_node.py` 显式读取该文件（兼容兜底根目录 `.node-version`）。
-- **为什么锁 Node 22 而不能随便用 Node 24/26**：Node 22 官方安装包**内置 Corepack**（`node_modules/corepack/dist/corepack.js` 存在，pnpm 版本由 `frontend/package.json` 的 `"packageManager": "pnpm@11.22.0"` 精确锁定）。Node 25 起官方**不再内置 Corepack**——维护机实测本机 fnm 下的 `v26.7.0` 目录里没有 `corepack.js`。切到无 Corepack 的版本会导致 pnpm 无法直接调起。
+- **为什么锁 Node 22.23.2 而不能随便用 Node 24/26**：Node 22.23.2 官方安装包**内置 Corepack**（`node_modules/corepack/dist/corepack.js` 存在，pnpm 版本由 `frontend/package.json` 的 `"packageManager": "pnpm@11.22.0"` 精确锁定）。Node 25 起官方**不再内置 Corepack**——维护机实测本机 fnm 下的 `v26.7.0` 目录里没有 `corepack.js`。切到无 Corepack 的版本会导致 pnpm 无法直接调起。
 - **项目内不需要先执行 `fnm env` 或 `fnm default`**：
   - 交互终端如果没配置 PowerShell hook，直接跑 `fnm current` 会报 `fnm env was not applied in this context`；Makefile 默认用 `cmd.exe` 跑命令，也没有 fnm shell hook，且非交互终端里 PATH 上的 `node` 可能指向别的软件自带运行时。
   - 因此 Makefile 的 `$(NODE)`、`$(PNPM)` 与 `scripts/dev.py` 统一调用 **`scripts/fnm_node.py`**（纯标准库）：
@@ -56,7 +56,7 @@
   （注意 `UV_DEFAULT_INDEX` 是进程环境变量，关掉窗口即失效，不污染全局。）
 
 ### 2.2 uv 托管 Python 下载源（`UV_PYTHON_INSTALL_MIRROR`）
-`backend/pyproject.toml` 锁定 `requires-python = ">=3.10,<3.12"`，uv 会下载官方托管的 CPython 3.11（`astral-sh/python-build-standalone`）。uv 默认从 GitHub Releases 下载，国内慢/超时可用两种成熟方案：
+`backend/pyproject.toml` 锁定 `requires-python = ">=3.10,<3.12"`，uv 会下载官方托管的 CPython 3.11.18（`astral-sh/python-build-standalone`）。uv 默认从 GitHub Releases 下载，国内慢/超时可用两种成熟方案：
 
 - **方案 A（推荐，实测镜像可达）**：把 `UV_PYTHON_INSTALL_MIRROR` 指向南京大学镜像的对应目录（仅当前进程设置）：
   ```powershell
