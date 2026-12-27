@@ -1,14 +1,15 @@
 # 开发工作流与包管理铁律（agent-docs/dev-workflow.md）
 
 ## 1. 必须准备的基础工具（仅限这 4 类）
+全新 Windows 11 机器用 Winget 安装这 4 个工具的完整步骤（含 PATH、PowerShell profile hook、验收清单）见 **`agent-docs/windows-toolchain-setup.md`**。
 | 工具 | 为什么必备 | 备注 |
 |---|---|---|
 | Git | 版本控制、提交与回退保护 | 仓库 remote：`https://github.com/BaoBao-Chen/Wensu.git` |
 | Make | 项目标准命令入口（`Makefile`） | Windows 下用户本地为 GNU Make 4.4.1 |
 | uv | Python 解释器托管 + 后端依赖/锁文件管理 | 禁止 Conda 另起环境，禁止 pip |
-| `fnm` | Node.js 版本管理器，按根 `.node-version`（当前 `22.23.2`）提供 Node | Node 22 自带 Corepack 提供锁定版 pnpm；Make 命令自动经 `scripts/fnm_node.py` 调用 |
+| `fnm` | Node.js 版本管理器，按 `frontend/.node-version`（当前 `22.23.2`）提供 Node | Node 22 自带 Corepack 提供锁定版 pnpm；Make 命令自动经 `scripts/fnm_node.py` 调用 |
 
-不需要真人手动装 Python 或 Node：Python 由 uv 按 `backend/pyproject.toml` 的 `requires-python = ">=3.10,<3.12"` 自动下载托管（实测自动选用托管 3.11.x，不要用系统 Python 3.13 建虚拟环境）；Node 由 fnm 按 `.node-version` 安装（缺版本时 `scripts/fnm_node.py` 会自动 `fnm install`）。pnpm 由 Node 22 自带 Corepack 提供，无需单独全局安装。各工具下载镜像源与 git 代理配置见 `agent-docs/toolchain-and-mirrors.md`。
+不需要真人手动装 Python 或 Node：Python 由 uv 按 `backend/pyproject.toml` 的 `requires-python = ">=3.10,<3.12"` 自动下载托管（实测自动选用托管 3.11.x，不要用系统 Python 3.13 建虚拟环境）；Node 由 fnm 按 `frontend/.node-version` 安装（缺版本时 `scripts/fnm_node.py` 会自动 `fnm install`）。pnpm 由 Node 22 自带 Corepack 提供，无需单独全局安装。各工具下载镜像源与 git 代理配置见 `agent-docs/toolchain-and-mirrors.md`。
 
 ## 2. “糊弄命令” vs “业界标准命令”对照表（红线执行）
 

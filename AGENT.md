@@ -33,7 +33,7 @@
 - 生成方式：在仓库根目录执行 `make export-requirements`（内部走 `uv export`，参数见 `agent-docs/dev-workflow.md`）。依赖唯一来源是 `pyproject.toml` + `uv.lock`。
 
 ### 3. Node 由 fnm 管理 + 前端包管理只允许 Corepack pnpm
-- **Node 版本统一由 fnm 按根目录 `.node-version`（当前 `22.23.2`）管理**：
+- **Node 版本统一由 fnm 按 `frontend/.node-version`（当前 `22.23.2`）管理**：Node 只服务前端，版本文件放前端目录内；fnm 的向上查找对进入 `frontend/` 的终端生效，脚本直接读该文件。
   - 人只需备齐 **Git、Make、uv、fnm** 四样基础工具；不要叫人去 nodejs.org 手动下载 Node 安装包（Python 由 uv 托管、Node 由 fnm 托管、pnpm 由 Node 22 自带 Corepack 提供）。
   - Makefile（`$(NODE)`/`$(PNPM)`）与 `scripts/dev.py` 统一经 `scripts/fnm_node.py` 解析 fnm 对应版本的真实 `node.exe` 与自带 `corepack.js`（执行 `"<node.exe>" "<corepack.js>" pnpm ...`），不依赖当前终端是否加载了 `fnm env`。
   - **绝不污染用户本机 fnm 环境**：严禁执行 `fnm default` 改默认版本、`corepack enable` 往 fnm 目录写 shim、往 `%APPDATA%\fnm` 手动塞文件或擅自改用户 `$PROFILE`；缺对应版本时 `scripts/fnm_node.py` 会在子进程内自动 `fnm install` 补齐。
@@ -92,6 +92,7 @@ make export-requirements  # 用 uv export 生成 requirements（绝不手改）
 | `agent-docs/thesis-taskbook-sop.md` | 毕设课题功能讲解、答辩介绍、系统效果评估（准确率/召回率）、批量 OCR 或语料检查时 |
 | `agent-docs/architecture.md` | 改后端管线、数据库、检索/问答/对比流程、前端页面路由前 |
 | `agent-docs/dev-workflow.md` | 配环境、改 Makefile / 启停脚本、fnm Node 解析、装依赖、写前后端脚本前 |
+| `agent-docs/windows-toolchain-setup.md` | 全新 Windows 11 机器用 Winget 安装 Git / uv / fnm / Make、排查 PATH 或 PowerShell profile 配置时 |
 | `agent-docs/toolchain-and-mirrors.md` | 配 git / uv / fnm / Corepack 下载镜像源、排查 git 本地代理（如 127.0.0.1 端口冲突）或跨机器拉取慢时 |
 | `agent-docs/data-and-keys.md` | 涉及 `backend/data/` 数据保护、日志位置、`.env` 变量、API Key 申请与排错时 |
 | `agent-docs/testing-and-safety.md` | 写测试、跑回归、清理测试数据、执行 git commit 前 |

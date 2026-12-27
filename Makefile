@@ -4,7 +4,7 @@
 # 环境变量通过 GNU Make export 指令导出，不依赖 shell 的 `VAR=val cmd` 写法。
 
 UV ?= uv
-# Node 与 pnpm 均通过 fnm 按根目录 .node-version 解析（直接运行 node 与自带 corepack.js，不依赖 shell hook 与 .cmd/.ps1 shim）
+# Node 与 pnpm 均通过 fnm 按 frontend/.node-version 解析（直接运行 node 与自带 corepack.js，不依赖 shell hook 与 .cmd/.ps1 shim）
 NODE ?= $(shell $(UV) run --no-project python scripts/fnm_node.py node)
 PNPM ?= $(shell $(UV) run --no-project python scripts/fnm_node.py pnpm)
 BACKEND_PORT ?= 8000

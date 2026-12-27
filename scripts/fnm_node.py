@@ -5,7 +5,7 @@
     uv run --no-project python scripts/fnm_node.py pnpm   # 输出带引号的 "<node>" "<corepack.js>" pnpm
 
 设计要点：
-1. 版本固定读根目录 .node-version，只执行 `fnm exec --using=<ver>` 做只读探测，
+1. 版本固定读 frontend/.node-version（Node 属前端工具链；兼容兜底根目录 .node-version），只执行 `fnm exec --using=<ver>` 做只读探测，
    从不执行 `fnm default` / `fnm use` / 永久写环境变量，不影响用户本机其他项目和全局默认版本。
 2. 直接取该版本目录下的 node 可执行文件，并用 `node <corepack.js> pnpm` 调 pnpm，
    绕开 Windows 下 fnm exec（Rust Command 不带扩展名只找 .exe）找不到 `corepack.cmd` 的坑，
@@ -40,11 +40,12 @@ class FnmError(RuntimeError):
 
 
 def read_node_version(root: pathlib.Path = ROOT) -> str:
-    vf = pathlib.Path(root) / ".node-version"
-    if vf.is_file():
-        txt = vf.read_text(encoding="utf-8").strip()
-        if txt:
-            return txt
+    root = pathlib.Path(root)
+    for vf in (root / "frontend" / ".node-version", root / ".node-version"):
+        if vf.is_file():
+            txt = vf.read_text(encoding="utf-8").strip()
+            if txt:
+                return txt
     return "22.23.2"
 
 

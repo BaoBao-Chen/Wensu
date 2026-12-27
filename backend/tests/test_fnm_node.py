@@ -36,13 +36,23 @@ def _make_fake_install(tmp_path: pathlib.Path, with_corepack: bool = True) -> tu
     return node, corepack
 
 
-def test_read_node_version_from_root_file(tmp_path: pathlib.Path):
-    (tmp_path / ".node-version").write_text("22.23.2\n", encoding="utf-8")
+def _write_version(tmp_path: pathlib.Path, version: str = "22.23.2") -> None:
+    (tmp_path / "frontend").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "frontend" / ".node-version").write_text(f"{version}\n", encoding="utf-8")
+
+
+def test_read_node_version_from_frontend_file(tmp_path: pathlib.Path):
+    _write_version(tmp_path, "22.23.2")
     assert fnm_node.read_node_version(tmp_path) == "22.23.2"
 
 
+def test_read_node_version_fallback_to_root(tmp_path: pathlib.Path):
+    (tmp_path / ".node-version").write_text("20.20.2\n", encoding="utf-8")
+    assert fnm_node.read_node_version(tmp_path) == "20.20.2"
+
+
 def test_resolve_returns_fnm_node_and_corepack_without_mutating_default(tmp_path: pathlib.Path):
-    (tmp_path / ".node-version").write_text("22.23.2\n", encoding="utf-8")
+    _write_version(tmp_path, "22.23.2")
     node, corepack = _make_fake_install(tmp_path)
     fake_calls = []
 
@@ -64,7 +74,7 @@ def test_resolve_returns_fnm_node_and_corepack_without_mutating_default(tmp_path
 
 
 def test_resolve_auto_installs_missing_version_with_mirror_env(tmp_path: pathlib.Path):
-    (tmp_path / ".node-version").write_text("22.23.2\n", encoding="utf-8")
+    _write_version(tmp_path, "22.23.2")
     node, corepack = _make_fake_install(tmp_path)
     seen_install_envs = []
 
@@ -87,7 +97,7 @@ def test_resolve_auto_installs_missing_version_with_mirror_env(tmp_path: pathlib
 
 
 def test_resolve_rejects_node_without_corepack(tmp_path: pathlib.Path):
-    (tmp_path / ".node-version").write_text("26.7.0\n", encoding="utf-8")
+    _write_version(tmp_path, "26.7.0")
     node, _ = _make_fake_install(tmp_path, with_corepack=False)
     out = f"{node}\n\n"
 

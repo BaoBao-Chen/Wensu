@@ -207,7 +207,7 @@ def start() -> int:
         try:
             node_exe, _ = resolve_fnm_node(ROOT)
         except Exception as e:
-            print(f"[WenSu] 无法通过 fnm 解析 Node（版本以根目录 .node-version 为准）：{e}")
+            print(f"[WenSu] 无法通过 fnm 解析 Node（版本以 frontend/.node-version 为准）：{e}")
             PID_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
             return 1
         node = str(node_exe)
