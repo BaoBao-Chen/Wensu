@@ -9,7 +9,7 @@ make test
 
 # 单独跑后端（在 backend/ 目录下，走 uv 环境）
 cd backend
-uv run pytest tests -q          # 全量回归（基线：670 passed）
+uv run pytest tests -q          # 全量回归（基线：675 passed）
 uv run pytest tests -q -x       # 定位问题时失败即停
 ```
 - 后端测试设计为**离线 mock 友好**（LLM/嵌入/向量库在测试内 mock，不依赖真实外网 API 也能跑）。

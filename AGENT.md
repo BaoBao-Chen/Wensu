@@ -32,12 +32,19 @@
 - 不要手动编辑 `backend/requirements.txt` 或 `backend/requirements-dev.txt`（加包、改版本、加注释都不行）。
 - 生成方式：在仓库根目录执行 `make export-requirements`（内部走 `uv export`，参数见 `agent-docs/dev-workflow.md`）。依赖唯一来源是 `pyproject.toml` + `uv.lock`。
 
-### 3. 前端包管理只允许 Corepack pnpm
-- **严禁**：`npm install` / `npm ci` / `yarn`，严禁用 npm 全局安装任何包，严禁提交 `package-lock.json` 或 `yarn.lock`。
-- **标准做法**：使用 Node.js 自带 Corepack 按 `frontend/package.json` 的 `"packageManager"` 字段运行：
-  - 装依赖：`cd frontend && corepack pnpm install --frozen-lockfile`（或根目录 `make setup`）
-  - 增删依赖：`corepack pnpm add 包名` / `corepack pnpm remove 包名`（同步提交 `pnpm-lock.yaml`）
-  - 跑脚本：`corepack pnpm test` / `corepack pnpm typecheck` / `corepack pnpm build`（或根目录 `make test-frontend` / `make typecheck` / `make build`）
+### 3. Node 由 fnm 管理 + 前端包管理只允许 Corepack pnpm
+- **Node 版本统一由 fnm 按根目录 `.node-version`（当前 `22.23.2`）管理**：
+  - 人只需备齐 **Git、Make、uv、fnm** 四样基础工具；不要叫人去 nodejs.org 手动下载 Node 安装包（Python 由 uv 托管、Node 由 fnm 托管、pnpm 由 Node 22 自带 Corepack 提供）。
+  - Makefile（`$(NODE)`/`$(PNPM)`）与 `scripts/dev.py` 统一经 `scripts/fnm_node.py` 解析 fnm 对应版本的真实 `node.exe` 与自带 `corepack.js`（执行 `"<node.exe>" "<corepack.js>" pnpm ...`），不依赖当前终端是否加载了 `fnm env`。
+  - **绝不污染用户本机 fnm 环境**：严禁执行 `fnm default` 改默认版本、`corepack enable` 往 fnm 目录写 shim、往 `%APPDATA%\fnm` 手动塞文件或擅自改用户 `$PROFILE`；缺对应版本时 `scripts/fnm_node.py` 会在子进程内自动 `fnm install` 补齐。
+  - **不要换用 Node 25+/26 跑项目**：Node 25 起官方不再内置 Corepack（实测 `v26.7.0` 目录无 `corepack.js`）。
+- **前端包管理只允许通过 Corepack 调 pnpm**：
+  - **严禁**：`npm install` / `npm ci` / `yarn` / 其他包管理器装包，严禁用 npm 全局安装任何包（含全局安装 pnpm），严禁提交 `package-lock.json` 或 `yarn.lock`。
+  - **根目录首选 `make` 命令**：`make setup` / `make install` 装依赖（内部已走 fnm Node + `corepack.js pnpm install --frozen-lockfile`）；`make test-frontend` / `make typecheck` / `make lint` / `make build` 跑检查与构建。
+  - **手动执行 pnpm**：非交互脚本或未加载 `fnm env` 的终端里，不要裸写 `pnpm`（`.ps1` 卡死）、`corepack` 或 `fnm exec ... corepack`（Rust 启动器找不到 `.cmd`）——用 `uv run --no-project python scripts/fnm_node.py pnpm` 拿完整命令前缀，或在已执行 `fnm env` 的交互终端里用：
+    - 增删依赖：`corepack pnpm add 包名` / `corepack pnpm remove 包名`（在 `frontend/` 下执行，并同步提交 `pnpm-lock.yaml`）
+    - 跑脚本：`corepack pnpm test` / `corepack pnpm typecheck` / `corepack pnpm build`
+- 各工具下载镜像源（PyPI、托管 Python、Node 二进制、pnpm registry）与 git 代理方案见 **`agent-docs/toolchain-and-mirrors.md`**（均已实测可达，严禁擅自改用户全局 `.gitconfig` / `.npmrc` 或持久化环境变量去污染其他项目）。
 
 ### 4. Make 是标准工作流入口
 - 根目录 `Makefile` 封装了 `setup`、`init-env`、`start`、`stop`、`test`、`test-backend`、`test-frontend`、`typecheck`、`lint`、`build`、`export-requirements`、`doctor`、`clean`。
@@ -64,7 +71,7 @@
 
 ```bash
 make doctor               # 检查工具链
-make setup                # 后端 uv sync + 前端 corepack pnpm install --frozen-lockfile
+make setup                # 后端 uv sync + 前端 fnm Node 下 corepack.js pnpm install --frozen-lockfile
 make init-env             # 首次从 .env.example 生成 .env / .env.local（不覆盖已有文件）
 make start                # 后台拉起 FastAPI(8000) + Vite(5173)
 make stop                 # 停掉归属本项目的进程树并确认端口释放
@@ -74,7 +81,7 @@ make build                # 前端 real 模式构建（含 tsc + assert-real）
 make export-requirements  # 用 uv export 生成 requirements（绝不手改）
 ```
 
-前端脚本在 `frontend/` 下通过 `corepack pnpm <script>` 调用，详见 `agent-docs/dev-workflow.md`。
+前端脚本优先通过根目录 `make` target 执行（内部自动走 fnm Node + `corepack.js`），手动跑法与 `agent-docs/dev-workflow.md` 一致。
 
 ---
 
@@ -84,7 +91,8 @@ make export-requirements  # 用 uv export 生成 requirements（绝不手改）
 |---|---|
 | `agent-docs/thesis-taskbook-sop.md` | 毕设课题功能讲解、答辩介绍、系统效果评估（准确率/召回率）、批量 OCR 或语料检查时 |
 | `agent-docs/architecture.md` | 改后端管线、数据库、检索/问答/对比流程、前端页面路由前 |
-| `agent-docs/dev-workflow.md` | 配环境、改 Makefile / 启停脚本、装依赖、写前后端脚本前 |
+| `agent-docs/dev-workflow.md` | 配环境、改 Makefile / 启停脚本、fnm Node 解析、装依赖、写前后端脚本前 |
+| `agent-docs/toolchain-and-mirrors.md` | 配 git / uv / fnm / Corepack 下载镜像源、排查 git 本地代理（如 127.0.0.1 端口冲突）或跨机器拉取慢时 |
 | `agent-docs/data-and-keys.md` | 涉及 `backend/data/` 数据保护、日志位置、`.env` 变量、API Key 申请与排错时 |
 | `agent-docs/testing-and-safety.md` | 写测试、跑回归、清理测试数据、执行 git commit 前 |
 | `agent-docs/pitfalls-and-lessons.md` | 排查 Windows 进程/编码/Key 失效/前端交互问题，或准备改对比页、展示形式前 |

@@ -4,13 +4,17 @@
 # 环境变量通过 GNU Make export 指令导出，不依赖 shell 的 `VAR=val cmd` 写法。
 
 UV ?= uv
-PNPM ?= corepack pnpm
+# Node 与 pnpm 均通过 fnm 按根目录 .node-version 解析（直接运行 node 与自带 corepack.js，不依赖 shell hook 与 .cmd/.ps1 shim）
+NODE ?= $(shell $(UV) run --no-project python scripts/fnm_node.py node)
+PNPM ?= $(shell $(UV) run --no-project python scripts/fnm_node.py pnpm)
 BACKEND_PORT ?= 8000
 FRONTEND_PORT ?= 5173
+COREPACK_NPM_REGISTRY ?= https://registry.npmmirror.com
 
 # 导出给子进程（脚本与 Vite 共用同一组端口与 real 模式）
 export BACKEND_PORT
 export FRONTEND_PORT
+export COREPACK_NPM_REGISTRY
 export VITE_API_MODE := real
 export VITE_API_BASE := /api
 export VITE_PROXY_TARGET := http://127.0.0.1:8000
@@ -61,10 +65,10 @@ init-env:
 
 doctor:
 	@echo make $(MAKE_VERSION) ready
+	fnm --version
 	$(UV) --version
-	corepack --version
+	$(NODE) --version
 	$(PNPM) --version
-	node --version
 	cd backend && $(UV) run python --version
 
 backend dev-backend:

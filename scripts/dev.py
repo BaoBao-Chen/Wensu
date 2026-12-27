@@ -17,6 +17,9 @@ import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from fnm_node import resolve as resolve_fnm_node  # noqa: E402
+
 BACKEND_DIR = ROOT / "backend"
 FRONTEND_DIR = ROOT / "frontend"
 RUN_DIR = ROOT / ".run"
@@ -201,11 +204,13 @@ def start() -> int:
         if lpids:
             state["frontend"] = sorted(lpids)[0]
     else:
-        node = shutil.which("node")
-        if not node:
-            print("[WenSu] 未找到 node，请先安装 Node.js")
+        try:
+            node_exe, _ = resolve_fnm_node(ROOT)
+        except Exception as e:
+            print(f"[WenSu] 无法通过 fnm 解析 Node（版本以根目录 .node-version 为准）：{e}")
             PID_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
             return 1
+        node = str(node_exe)
         vite_entry = FRONTEND_DIR / "node_modules" / "vite" / "bin" / "vite.js"
         if not vite_entry.is_file():
             print("[WenSu] 未安装前端依赖，请先运行 make setup")
@@ -215,6 +220,8 @@ def start() -> int:
             "VITE_API_MODE": "real",
             "VITE_API_BASE": "/api",
             "VITE_PROXY_TARGET": os.environ.get("VITE_PROXY_TARGET", f"http://127.0.0.1:{BACKEND_PORT}"),
+            "PATH": str(node_exe.parent) + os.pathsep + os.environ.get("PATH", ""),
+            "COREPACK_NPM_REGISTRY": os.environ.get("COREPACK_NPM_REGISTRY", "https://registry.npmmirror.com"),
         }
         p = spawn_bg(
             [node, str(vite_entry), "--host", "127.0.0.1", "--port", str(FRONTEND_PORT), "--strictPort"],

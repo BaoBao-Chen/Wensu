@@ -44,7 +44,7 @@ Wensu/
 │   ├── prompts/             # 提示词模板
 │   ├── scripts/             # 导入、OCR、评测脚本（python -m ... 用 uv run 调用）
 │   ├── eval/                # 离线评测 runner、双评 judge_clients、数据集（results 为本地运行产物不入库）
-│   ├── tests/               # pytest（离线 mock 为主，基线 670 项通过）
+│   ├── tests/               # pytest（离线 mock 为主，基线 675 项通过）
 │   └── data/                # 【永不入库】本地数据（详见 data-and-keys.md）
 ├── frontend/                # React 前端（工程说明见 agent-docs/dev-workflow.md）
 │   ├── package.json         # 含 packageManager: pnpm@11.22.0
