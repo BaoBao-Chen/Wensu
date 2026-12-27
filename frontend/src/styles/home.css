@@ -325,3 +325,92 @@
   height: 12px;
   border-radius: 5px;
 }
+
+/* ================= 首页 hero 标题响应式（H-01 窄屏孤字修复） ================= */
+.hero h1 {
+  font-size: clamp(27px, 3.4vw, 42px);
+  line-height: 1.42;
+  text-wrap: balance;
+}
+
+.hero h1 .hero-line {
+  display: block;
+}
+
+/* 词组内部不换行：窄屏时整组下移，避免「溯，」「查。」这类单字/单标点孤行 */
+.hero h1 .hero-phrase {
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .hero h1 {
+    font-size: clamp(25px, 5.6vw, 30px);
+    letter-spacing: 0.01em;
+  }
+}
+
+/* ================= 首页统计卡（数值 + 标签，层级强化） ================= */
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.hs-card {
+  min-width: 0;
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 13px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hs-card b {
+  display: block;
+  font-family: var(--serif);
+  font-size: 23px;
+  font-weight: 600;
+  color: var(--jade);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+}
+
+.hs-card .hs-label {
+  font-size: 11px;
+  color: var(--ink-4);
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 760px) {
+  .hero-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+/* ================= ⌘K 命令面板：结果名省略与徽章对齐（展示微调） ================= */
+.cmd-item .cmd-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmd-item .cmd-main .t,
+.cmd-item .cmd-main .s {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-item .kind {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 3px;
+}

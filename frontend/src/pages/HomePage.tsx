@@ -17,6 +17,7 @@ import { useDocuments, useStats } from '@/api/queries'
 import { useUiStore } from '@/store/uiStore'
 import { toast } from '@/store/toastStore'
 import { formatRelativeTime } from '@/lib/utils'
+import { buildHomeStatCards, HOME_HERO_LINES } from '@/lib/homeStats'
 import { UploadButton } from '@/components/ui/UploadButton'
 import { StatValue } from '@/components/ui/StatValue'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -122,6 +123,7 @@ export function HomePage() {
   }
 
   const recent = stats?.recent_documents ?? []
+  const statCards = buildHomeStatCards(stats, statsLoading)
 
   const rangeLabel =
     selectedDocIds.length === 0
@@ -139,41 +141,31 @@ export function HomePage() {
         <div className="hero">
           <span className="eyebrow">Thesis Retrieval · 毕设文献知识库</span>
           <h1>
-            把整本毕设交给文溯，
-            <br />
-            每一句回答都<span className="accent">有据可查</span>。
+            {HOME_HERO_LINES.map((line, li) => (
+              <span className="hero-line" key={li}>
+                {line.phrases.map((phrase, pi) => (
+                  <span
+                    key={pi}
+                    className={`hero-phrase${phrase.accent ? ' accent' : ''}`}
+                  >
+                    {phrase.text}
+                  </span>
+                ))}
+              </span>
+            ))}
           </h1>
           <p>
             批量上传 PDF / Word 毕设文档，用自然语言提问。文溯给出答案的同时标注它来自第几页、第几段；没有检索到依据时，它会直接告诉你「文档中没有提到」。
           </p>
           <div className="hero-stats">
-            <div className="hs">
-              <b>
-                <StatValue value={stats?.documents} loading={statsLoading} />
-              </b>
-              <span>篇文档</span>
-            </div>
-            <div className="hs">
-              <b>
-                <StatValue value={stats?.chapters} loading={statsLoading} />
-              </b>
-              <span>个章节</span>
-            </div>
-            <div className="hs">
-              <b>
-                <StatValue
-                  value={stats?.chunks != null ? stats.chunks.toLocaleString('en-US') : null}
-                  loading={statsLoading}
-                />
-              </b>
-              <span>向量片段</span>
-            </div>
-            <div className="hs">
-              <b>
-                <StatValue value={stats?.unsupported_claims} loading={statsLoading} />
-              </b>
-              <span>无依据陈述</span>
-            </div>
+            {statCards.map((card) => (
+              <div className="hs-card" key={card.id}>
+                <b>
+                  <StatValue value={card.value} loading={card.loading} />
+                </b>
+                <span className="hs-label">{card.label}</span>
+              </div>
+            ))}
           </div>
         </div>
 

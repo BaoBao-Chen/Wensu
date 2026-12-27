@@ -145,7 +145,7 @@ export function CommandPalette() {
                   onClick={() => go(item)}
                 >
                   <span className="kind">{KIND_LABEL[item.type]}</span>
-                  <span>
+                  <span className="cmd-main">
                     <span className="t">{item.title}</span>
                     <span className="s" style={{ display: 'block' }}>{item.subtitle}</span>
                   </span>
