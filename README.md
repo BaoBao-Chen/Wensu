@@ -4,4 +4,6 @@
 
 然后想怎么玩儿，就怎么玩！
 
-技能怎么用？不用记名字，看这份大白话说明书：[项目技能使用指南](agent-docs/skills-user-guide.md)
+---
+
+[SKILL说明书](agent-docs/skills-user-guide.md) 是专门给真人准备的，抽空读一读有好处（当然了，不读也行，不强求）
