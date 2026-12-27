@@ -312,3 +312,247 @@
   border-radius: 12px;
   margin-bottom: 18px;
 }
+
+/* ============================================================
+   展示人性化改造（2026-12-27）：结论先行 + 整宽对齐表 + 渐进披露
+   覆盖 globals.css 的 .cmp-detail 双栏 / .cmp-cols auto-fit 挤压布局
+   ============================================================ */
+
+/* 结果区改为单列纵向流：结论 → 对齐表 → 差异卡 → 证据，避免表格被挤成竖排 */
+.cmp-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 通用渐进披露文本块 */
+.clamp-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.clamp-toggle {
+  border: none;
+  background: none;
+  padding: 0;
+  font: 500 11px/1 var(--sans);
+  color: var(--jade-d);
+  cursor: pointer;
+}
+.clamp-toggle:hover {
+  text-decoration: underline;
+}
+
+/* 内联文档短名 / 来源上标 */
+.doc-ref {
+  color: var(--jade-d);
+  font-weight: 600;
+  border-bottom: 1px dashed rgba(33, 90, 89, 0.4);
+  cursor: help;
+}
+.src-ref {
+  color: var(--orange-d);
+  font-size: 0.72em;
+  font-weight: 600;
+  margin: 0 1px;
+}
+
+/* 结论先行卡 */
+.cmp-conclusion-card {
+  padding: 16px 18px;
+  border: 1px solid rgba(33, 90, 89, 0.18);
+  background: linear-gradient(180deg, #f7faf8, #fff);
+}
+.cmp-conclusion-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.cmp-conclusion-head .lbl {
+  font-family: var(--serif);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--jade-d);
+}
+.cmp-conclusion-head .sum-actions {
+  margin-top: 0;
+}
+.cmp-conclusion-body p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--ink-2);
+  font-family: var(--serif);
+}
+.cmp-conclusion-body p:last-child {
+  margin-bottom: 0;
+}
+.cmp-muted {
+  color: var(--ink-4);
+}
+
+/* 对齐度概览：大数字 + 语义解释 + 组件条 */
+.align-overview {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line-2);
+}
+.align-overview-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.align-big {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 84px;
+}
+.align-big-num {
+  font-size: 30px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--jade-d);
+  line-height: 1.1;
+}
+.align-big-lbl {
+  font-size: 10.5px;
+  color: var(--ink-4);
+  letter-spacing: 0.08em;
+}
+.align-interp {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.align-interp b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.align-interp span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+.align-overview.tone-low .align-big-num {
+  color: var(--orange-d);
+}
+.align-overview.tone-low .align-interp b {
+  color: var(--orange-d);
+}
+.align-overview.tone-high .align-big-num {
+  color: var(--jade-d);
+}
+
+/* 对齐表整宽 + 窄屏横向滚动 */
+.cmp-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 14px 0;
+}
+.cmp-card-head b {
+  font-family: var(--serif);
+  font-size: 13.5px;
+  color: var(--jade-d);
+}
+.cmp-card-sub {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+.cmp-table-card {
+  overflow: hidden;
+  margin-bottom: 0;
+}
+.cmp-table-scroll {
+  overflow-x: auto;
+}
+.cmp-table {
+  min-width: 640px;
+}
+.cmp-table .cmp-dim-col {
+  width: 132px;
+  min-width: 120px;
+}
+.cmp-table th,
+.cmp-table td {
+  min-width: 250px;
+}
+.cmp-table .cmp-dim-col {
+  min-width: 120px;
+}
+.cmp-th-name {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.cell-none {
+  color: var(--ink-4);
+  font-size: 11.5px;
+}
+.cell-clamp .cell-text {
+  line-height: 1.75;
+}
+
+/* 差异卡宽屏双列 */
+.diff-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+}
+.diff-clamp p {
+  margin: 0;
+  font-size: 12.2px;
+  line-height: 1.8;
+  color: var(--ink-2);
+}
+
+/* 证据卡 */
+.cmp-doc-summary-clamp {
+  margin-bottom: 8px;
+}
+.ev-clamp .ev-text {
+  font-size: 12px;
+  line-height: 1.75;
+}
+.ev-score {
+  color: var(--jade-d);
+  font-variant-numeric: tabular-nums;
+}
+.ev-path {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 生成中进度 */
+.cmp-progress {
+  padding: 4px 0;
+}
+.cmp-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.cmp-progress-head b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.cmp-progress-time {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--jade-d);
+  font-variant-numeric: tabular-nums;
+}

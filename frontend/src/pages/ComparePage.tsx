@@ -54,8 +54,80 @@ import {
 } from '@/lib/feasibilityMatrix'
 import { canAddDoc, isDocReady, MAX_COMPARE_DOCS, statusBlockReason } from '@/lib/compareSelection'
 import { docIdTail, duplicateSelectedNames } from '@/lib/histCmpPlanFixes'
+import { ClampText } from '@/components/ClampText'
+import {
+  shortDocName,
+  alignInterpretation,
+  splitRichText,
+  splitConclusion,
+  type RichSegment,
+} from '@/lib/compareDisplay'
 import '@/styles/compare-feasibility.css'
 import '@/styles/compare-ext.css'
+
+/** 把含 《文档》/ [来源 N] 的文本渲染为分层片段：文档短名+悬浮全名，来源做上标角标。 */
+function RichText({ text }: { text: string }) {
+  const segs = splitRichText(text)
+  return (
+    <>
+      {segs.map((s: RichSegment, i) => {
+        if (s.type === 'doc') {
+          return (
+            <span key={i} className="doc-ref" title={s.full}>
+              {s.short}
+            </span>
+          )
+        }
+        if (s.type === 'src') {
+          return (
+            <sup key={i} className="src-ref">
+              {s.value}
+            </sup>
+          )
+        }
+        return <span key={i}>{s.value}</span>
+      })}
+    </>
+  )
+}
+
+/** 对齐表单元格：长文 clamp+展开，引用角标独立成行，未提及弱化。 */
+function MatrixCell({
+  cell,
+  onCite,
+}: {
+  cell: { doc_id: string; found: boolean; text: string; citations: { doc_id: string; chunk_id?: string; ref?: number; index?: number }[] }
+  onCite: (docId: string, chunkId: string) => void
+}) {
+  if (!cell.found) {
+    return (
+      <td className="cell-empty">
+        <span className="cell-none">未提及</span>
+      </td>
+    )
+  }
+  return (
+    <td>
+      <ClampText lines={4} className="cell-clamp">
+        <div className="cell-text">{cell.text}</div>
+      </ClampText>
+      {cell.citations.length > 0 && (
+        <div className="cell-cites">
+          {cell.citations.map((c, i) => (
+            <button
+              key={`${c.chunk_id ?? c.ref ?? c.index}-${i}`}
+              className="cite"
+              onClick={() => onCite(c.doc_id, c.chunk_id ?? '')}
+              title="定位下方原文证据"
+            >
+              {c.ref ?? c.index ?? i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+    </td>
+  )
+}
 
 /** 一次最多勾选的文档数（与后端 compare_max_docs、uiStore 对齐） */
 const MAX_DOCS = MAX_COMPARE_DOCS
@@ -132,6 +204,70 @@ const IDLE_PRECHECK: PrecheckState = {
 interface ActiveCite {
   docId: string
   chunkId: string
+}
+
+/** 对齐度概览：总体百分比 + 语义解释 + 四维度条，先给结论再给细节。 */
+function AlignmentOverview({ alignment }: { alignment: AlignmentScore | null }) {
+  const overall = alignment?.overall ?? null
+  const interp = alignInterpretation(overall)
+  const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`)
+  return (
+    <div className={`align-overview tone-${interp.tone}`}>
+      <div className="align-overview-top">
+        <div className="align-big">
+          <span className="align-big-num">{pct(overall)}</span>
+          <span className="align-big-lbl">总体对齐度</span>
+        </div>
+        <div className="align-interp">
+          <b>{interp.label}</b>
+          <span>{interp.desc}</span>
+        </div>
+      </div>
+      <div className="bars">
+        {ALIGNMENT_ROWS.map((row) => {
+          const value = alignment?.components?.[row.key] ?? null
+          return (
+            <div className="bar-row" key={row.key}>
+              <span>{row.label}</span>
+              <span className="track">
+                {value != null && <i style={{ width: `${Math.round(value * 100)}%` }} />}
+              </span>
+              <span className="v">{pct(value)}</span>
+            </div>
+          )
+        })}
+      </div>
+      <div className="cmp-hint">对齐度由片段级语义相似度计算，仅供参考；低对齐不代表文档质量差，多为研究视角互补。</div>
+    </div>
+  )
+}
+
+/** 生成中进度：阶段说明 + 已用时计时 + 骨架，缓解 30~90s 等待焦虑。 */
+function CompareProgress({ stage }: { stage: 'precheck' | 'generate' }) {
+  const [secs, setSecs] = useState(0)
+  useEffect(() => {
+    const t = window.setInterval(() => setSecs((s) => s + 1), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+  return (
+    <div className="cmp-progress" role="status" aria-live="polite">
+      <div className="cmp-progress-head">
+        <Loader2 size={16} className="spin" />
+        <b>{stage === 'precheck' ? '正在进行可比性预检' : '正在检索证据并生成对比'}</b>
+        <span className="cmp-progress-time">已用时 {secs}s</span>
+      </div>
+      <p className="cmp-run-hint">
+        {stage === 'precheck'
+          ? '先判断两篇是否适合直接对比，通常几秒内完成。'
+          : '预检已通过：检索原文片段 → 调用大模型对齐方法/数据/结论 → 计算差异与对齐度，首次约 30～90 秒，请稍候。'}
+      </p>
+      <div className="cmp-skeleton">
+        <div className="cmp-skel-card" />
+        <div className="cmp-skel-card" />
+        <div className="cmp-skel-card" />
+      </div>
+    </div>
+  )
 }
 
 /** 04 跨文档对比：选 2–4 篇 → 逐对可比性预检 → 生成对齐表 / 差异卡 / 对齐度；历史可回读还原 */
@@ -483,20 +619,6 @@ export function ComparePage() {
   const alignPct = (v: number | null | undefined): string =>
     v == null ? '—' : `${Math.round(v * 100)}%`
 
-  const renderCiteBadges = (
-    citations: { doc_id: string; chunk_id?: string; ref?: number; index?: number }[],
-  ) =>
-    citations.map((c, i) => (
-      <button
-        key={`${c.chunk_id ?? c.ref ?? c.index}-${i}`}
-        className="cite"
-        onClick={() => setActiveCite({ docId: c.doc_id, chunkId: c.chunk_id ?? '' })}
-        title="定位右侧原文证据"
-      >
-        {c.ref ?? c.index ?? i + 1}
-      </button>
-    ))
-
   return (
     <section className="view cmp-view">
       <div className="page-head">
@@ -712,144 +834,10 @@ export function ComparePage() {
 
       {hasResult ? (
         <div className="cmp-detail">
-          <div className="cmp-cols">
-            {/* P-03 维度对齐表 */}
-            {detail!.matrix && detail!.matrix.length > 0 ? (
-              <div className="card cmp-table-card">
-                <table className="cmp-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 132 }}>对比维度</th>
-                      {detail!.docs.map((doc) => (
-                        <th key={doc.doc_id}>{doc.doc_name}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail!.matrix.map((row: ComparisonMatrixRow) => {
-                      const rowConflict = row.cells.some((c) => c.conflict)
-                      return (
-                        <tr key={row.dimension} className={rowConflict ? 'conflict-row' : ''}>
-                          <th>{row.dimension}</th>
-                          {row.cells.map((cell) => (
-                            <td key={cell.doc_id} className={cell.found ? '' : 'cell-empty'}>
-                              <div className="cell-text">{cell.found ? cell.text : '未提及'}</div>
-                              {cell.citations.length > 0 && (
-                                <div className="cell-cites">{renderCiteBadges(cell.citations)}</div>
-                              )}
-                            </td>
-                          ))}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="card cmp-empty-block">本记录未保存对齐表（旧记录降级展示）</div>
-            )}
-
-            {/* P-04 差异卡 / 回退旧列表 */}
-            <div className="cmp-diff-section">
-              <div className="cmp-section-head">
-                <span className="eyebrow">CONFLICT & GAP</span>
-                <span className="cmp-section-line" />
-                <span className="cmp-section-count">
-                  {diffCards.length > 0 ? `${diffCards.length} 处差异 · 均附原文` : `${detail!.differences.length} 处差异`}
-                </span>
-              </div>
-              {diffCards.length > 0 ? (
-                <div className="diff-cards">
-                  {diffCards.map((card, i) => {
-                    const meta = CARD_CATEGORY_META[card.category] ?? CARD_CATEGORY_META.method
-                    return (
-                      <div className="diff" key={i}>
-                        <div className="diff-top">
-                          <span className={meta.cls}>{meta.label}</span>
-                          <b>{card.title}</b>
-                        </div>
-                        <p>{card.detail}</p>
-                        {card.citations.length > 0 && (
-                          <div className="srcs">
-                            {card.citations.map((c, ci) => (
-                              <button
-                                key={ci}
-                                className="cite"
-                                onClick={() => setActiveCite({ docId: c.doc_id, chunkId: '' })}
-                              >
-                                {ci + 1}
-                              </button>
-                            ))}
-                            <span className="cite-note">
-                              {card.doc_ids.map((id) => detail!.docs.find((d) => d.doc_id === id)?.doc_name ?? id).join(' · ')}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : detail!.differences.length > 0 ? (
-                <ul className="cmp-diff-list">
-                  {detail!.differences.map((d, i) => (
-                    <li key={i}>
-                      <span className="diff-dot" />
-                      {d}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <div className="ev-empty">暂无标注差异</div>
-              )}
-            </div>
-
-            {/* 逐文档证据（右侧联动定位） */}
-            <div className="cmp-doc-columns">
-              {detail!.docs.map((doc) => (
-                <div className="cmp-doc" key={doc.doc_id}>
-                  <div className="cmp-doc-head">
-                    <span className="cmp-doc-name" title={doc.doc_name}>{doc.doc_name}</span>
-                    <span className="cmp-doc-count">{doc.evidence_count} 段证据</span>
-                  </div>
-                  <div className="cmp-doc-summary">{doc.summary}</div>
-                  {doc.found ? (
-                    <div className="ev-list">
-                      {doc.evidences.map((ev) => (
-                        <div
-                          className={`ev-card${activeCite && activeCite.docId === doc.doc_id && (!activeCite.chunkId || activeCite.chunkId === ev.chunk_id) ? ' active' : ''}`}
-                          key={ev.chunk_id}
-                        >
-                          <div className="ev-meta">
-                            <span className="ev-page">p.{ev.page_start ?? ev.page_end ?? '—'}</span>
-                            <span className="ev-path">{ev.section_path || ev.section_title || '未标注章节'}</span>
-                            <span className="ev-score">{ev.score.toFixed(2)}</span>
-                          </div>
-                          <div className="ev-text">{ev.text}</div>
-                          <div className="ev-foot">
-                            {fileUrl(ev) && (
-                              <a className="ev-link" href={fileUrl(ev) ?? '#'} target="_blank" rel="noopener noreferrer">
-                                <Link2 size={12} />
-                                打开原文（{pageLabel(ev)}）
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="ev-empty">该文档在本题下未检索到有效证据</div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <aside className="cmp-rail">
-            {/* 结论卡：复制结论 */}
-            <div className="sum-card">
-              <div className="lbl">对比结论</div>
-              <p>{detail!.conclusion || '暂无总体结论'}</p>
-              <div className="divider" />
+          {/* 结论先行：先给总体结论与对齐度语义，再给细节 */}
+          <div className="card cmp-conclusion-card">
+            <div className="cmp-conclusion-head">
+              <span className="lbl">对比结论</span>
               <div className="sum-actions">
                 <button
                   className="btn sm primary"
@@ -870,30 +858,166 @@ export function ComparePage() {
                 </button>
               </div>
             </div>
+            <div className="cmp-conclusion-body">
+              {splitConclusion(detail!.conclusion).length > 0 ? (
+                splitConclusion(detail!.conclusion).map((p, i) => (
+                  <p key={i}>
+                    <RichText text={p} />
+                  </p>
+                ))
+              ) : (
+                <p className="cmp-muted">暂无总体结论</p>
+              )}
+            </div>
+            <AlignmentOverview alignment={alignment} />
+          </div>
 
-            {/* P-05 维度对齐度：分数后端算，前端只做 0~1 → 百分比映射；缺信号显「—」 */}
-            <div className="card align-card">
-              <div className="lbl">维度对齐度</div>
-              <div className="bars">
-                {ALIGNMENT_ROWS.map((row) => {
-                  const value = alignment?.components?.[row.key] ?? null
+          {/* P-03 维度对齐表：整宽展示，窄屏横向滚动；单元格 clamp+展开 */}
+          {detail!.matrix && detail!.matrix.length > 0 ? (
+            <div className="card cmp-table-card">
+              <div className="cmp-card-head">
+                <b>维度对齐表</b>
+                <span className="cmp-card-sub">差异行橙色标出 · 长文单元格可展开</span>
+              </div>
+              <div className="cmp-table-scroll">
+                <table className="cmp-table">
+                  <thead>
+                    <tr>
+                      <th className="cmp-dim-col">对比维度</th>
+                      {detail!.docs.map((doc) => (
+                        <th key={doc.doc_id} title={doc.doc_name}>
+                          <span className="cmp-th-name">{shortDocName(doc.doc_name)}</span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail!.matrix.map((row: ComparisonMatrixRow) => {
+                      const rowConflict = row.cells.some((c) => c.conflict)
+                      return (
+                        <tr key={row.dimension} className={rowConflict ? 'conflict-row' : ''}>
+                          <th className="cmp-dim-col">{row.dimension}</th>
+                          {row.cells.map((cell) => (
+                            <MatrixCell
+                              key={cell.doc_id}
+                              cell={cell}
+                              onCite={(docId, chunkId) => setActiveCite({ docId, chunkId })}
+                            />
+                          ))}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="card cmp-empty-block">本记录未保存对齐表（旧记录降级展示）</div>
+          )}
+
+          {/* P-04 差异卡 / 回退旧列表 */}
+          <div className="cmp-diff-section">
+            <div className="cmp-section-head">
+              <span className="eyebrow">CONFLICT & GAP</span>
+              <span className="cmp-section-line" />
+              <span className="cmp-section-count">
+                {diffCards.length > 0 ? `${diffCards.length} 处差异 · 均附原文` : `${detail!.differences.length} 处差异`}
+              </span>
+            </div>
+            {diffCards.length > 0 ? (
+              <div className="diff-cards">
+                {diffCards.map((card, i) => {
+                  const meta = CARD_CATEGORY_META[card.category] ?? CARD_CATEGORY_META.method
                   return (
-                    <div className="bar-row" key={row.key}>
-                      <span>{row.label}</span>
-                      <span className="track">
-                        {value != null && <i style={{ width: `${Math.round(value * 100)}%` }} />}
-                      </span>
-                      <span className="v">{alignPct(value)}</span>
+                    <div className="diff" key={i}>
+                      <div className="diff-top">
+                        <span className={meta.cls}>{meta.label}</span>
+                        <b>{card.title}</b>
+                      </div>
+                      <ClampText lines={3} className="diff-clamp">
+                        <p>
+                          <RichText text={card.detail} />
+                        </p>
+                      </ClampText>
+                      {card.citations.length > 0 && (
+                        <div className="srcs">
+                          {card.citations.map((c, ci) => (
+                            <button
+                              key={ci}
+                              className="cite"
+                              onClick={() => setActiveCite({ docId: c.doc_id, chunkId: '' })}
+                            >
+                              {ci + 1}
+                            </button>
+                          ))}
+                          <span className="cite-note">
+                            {card.doc_ids
+                              .map((id) => shortDocName(detail!.docs.find((d) => d.doc_id === id)?.doc_name ?? id))
+                              .join(' · ')}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   )
                 })}
               </div>
-              <div className="align-overall">
-                总体 <b>{alignment?.overall == null ? '—' : alignPct(alignment.overall)}</b>
+            ) : detail!.differences.length > 0 ? (
+              <ul className="cmp-diff-list">
+                {detail!.differences.map((d, i) => (
+                  <li key={i}>
+                    <span className="diff-dot" />
+                    {d}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="ev-empty">暂无标注差异</div>
+            )}
+          </div>
+
+          {/* 逐文档证据（左右对照，联动定位） */}
+          <div className="cmp-doc-columns">
+            {detail!.docs.map((doc) => (
+              <div className="cmp-doc" key={doc.doc_id}>
+                <div className="cmp-doc-head">
+                  <span className="cmp-doc-name" title={doc.doc_name}>{shortDocName(doc.doc_name)}</span>
+                  <span className="cmp-doc-count">{doc.evidence_count} 段证据</span>
+                </div>
+                <ClampText lines={3} className="cmp-doc-summary-clamp">
+                  <div className="cmp-doc-summary">{doc.summary}</div>
+                </ClampText>
+                {doc.found ? (
+                  <div className="ev-list">
+                    {doc.evidences.map((ev) => (
+                      <div
+                        className={`ev-card${activeCite && activeCite.docId === doc.doc_id && (!activeCite.chunkId || activeCite.chunkId === ev.chunk_id) ? ' active' : ''}`}
+                        key={ev.chunk_id}
+                      >
+                        <div className="ev-meta">
+                          <span className="ev-page">p.{ev.page_start ?? ev.page_end ?? '—'}</span>
+                          <span className="ev-path" title={ev.section_path || ev.section_title || ''}>{ev.section_path || ev.section_title || '未标注章节'}</span>
+                          <span className="ev-score">相关度 {ev.score != null ? ev.score.toFixed(2) : '—'}</span>
+                        </div>
+                        <ClampText lines={4} className="ev-clamp">
+                          <div className="ev-text">{ev.text}</div>
+                        </ClampText>
+                        <div className="ev-foot">
+                          {fileUrl(ev) && (
+                            <a className="ev-link" href={fileUrl(ev) ?? '#'} target="_blank" rel="noopener noreferrer">
+                              <Link2 size={12} />
+                              打开原文（{pageLabel(ev)}）
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="ev-empty">该文档在本题下未检索到有效证据</div>
+                )}
               </div>
-              <div className="cmp-hint">对齐度由片段级语义相似度计算，仅供参考</div>
-            </div>
-          </aside>
+            ))}
+          </div>
         </div>
       ) : precheck.status === 'refused' ? (
         <div className="cmp-refuse">
@@ -952,18 +1076,7 @@ export function ComparePage() {
           </button>
         </div>
       ) : busy ? (
-        <div>
-          <p className="cmp-run-hint" role="status" aria-live="polite" style={{ margin: '0 0 10px' }}>
-            {precheck.status === 'pending'
-              ? '正在进行可比性预检，请稍候…'
-              : '预检已通过，正在检索证据并调用大模型生成对齐表、差异卡与对齐度（首次约 30～90 秒）…'}
-          </p>
-          <div className="cmp-skeleton">
-            <div className="cmp-skel-card" />
-            <div className="cmp-skel-card" />
-            <div className="cmp-skel-card" />
-          </div>
-        </div>
+        <CompareProgress stage={precheck.status === 'pending' ? 'precheck' : 'generate'} />
       ) : (
         <div className="placeholder-grid">
           {PLACEHOLDERS.map((ph) => (
