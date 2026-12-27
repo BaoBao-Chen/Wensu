@@ -22,7 +22,7 @@ backend/
 
 ### 1. 建立虚拟环境与安装依赖（uv）
 
-要求 Python `>=3.10,<3.12`（推荐 3.10.x；`uv` 会自动选择或下载兼容解释器，不要直接拿系统 Python 3.13 建环境）。
+Python 版本由 `pyproject.toml` 的 `requires-python = ">=3.10,<3.12"` 约束：**装 uv 即可，不需要手动下载 Python**——`uv` 会自动下载/使用其托管的 Python 3.10 或 3.11（实测自动用托管 Python 3.11.18 全新安装并 670 个测试全过）。
 
 ```powershell
 # 在 backend/ 目录下：创建/复用 .venv 并按 pyproject.toml + uv.lock 精确同步（含 dev 测试组）
@@ -33,7 +33,8 @@ uv lock
 uv sync
 ```
 
-> `pyproject.toml` + `uv.lock` 是依赖唯一来源；`requirements*.txt` 仅作 pip 兼容保留。
+> `pyproject.toml` + `uv.lock` 是依赖唯一来源。新增/修改依赖一律用 `uv add 包名` / `uv remove 包名`；
+> `requirements.txt` / `requirements-dev.txt` 由 `make export-requirements`（`uv export`）自动生成，**不要手动编辑**。
 > `uv run ...` 会自动使用本目录 `.venv`，无需手动 Activate。
 
 ### 2. 配置

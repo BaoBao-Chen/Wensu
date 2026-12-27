@@ -7,16 +7,17 @@ UV ?= uv
 PNPM ?= pnpm
 BACKEND_PORT ?= 8000
 FRONTEND_PORT ?= 5173
-PYTHON ?= 3.10
 
-# 前端默认以 real 模式运行与打包（mock 仅用于纯前端设计预览，build 门禁强制 real）
+# 导出给子进程（脚本与 Vite 共用同一组端口与 real 模式）
+export BACKEND_PORT
+export FRONTEND_PORT
 export VITE_API_MODE := real
 export VITE_API_BASE := /api
 export VITE_PROXY_TARGET := http://127.0.0.1:8000
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install setup sync lock env init-env \
+.PHONY: help install setup sync lock export-requirements env init-env \
         backend frontend dev-backend dev-frontend start stop \
         test test-backend test-frontend typecheck lint build \
         clean doctor
@@ -25,10 +26,11 @@ help:
 	@echo WenSu Makefile targets:
 	@echo   make setup / install   安装全部依赖（后端 uv sync + 前端 pnpm install --frozen-lockfile）
 	@echo   make lock              重新生成后端 uv.lock（修改 backend/pyproject.toml 后执行）
+	@echo   make export-requirements 用 uv export 导出 requirements.txt / requirements-dev.txt（不手改）
 	@echo   make init-env          首次初始化配置文件（复制 .env.example 为 .env / .env.local，不覆盖已有）
 	@echo   make backend           前台启动后端 FastAPI  http://127.0.0.1:8000
 	@echo   make frontend          前台启动前端 Vite    http://127.0.0.1:5173
-	@echo   make start / stop      后台一键启动 / 停止前后端（调用 PowerShell 7 脚本）
+	@echo   make start / stop      后台一键启动 / 停止前后端（Makefile + uv 原生管理，不依赖 PowerShell）
 	@echo   make test              全量测试（后端 pytest + 前端 vitest）
 	@echo   make test-backend      仅跑后端 pytest
 	@echo   make test-frontend     仅跑前端 vitest
@@ -49,6 +51,10 @@ sync:
 lock:
 	cd backend && $(UV) lock
 
+export-requirements:
+	cd backend && $(UV) export --format requirements-txt --no-dev --no-emit-project --no-hashes -o requirements.txt
+	cd backend && $(UV) export --format requirements-txt --group dev --no-default-groups --no-emit-project --no-hashes -o requirements-dev.txt
+
 init-env:
 	cd backend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('backend env ready')"
 	cd frontend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env.local')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('frontend env ready')"
@@ -66,10 +72,10 @@ frontend dev-frontend:
 	cd frontend && $(PNPM) dev --host 127.0.0.1 --port $(FRONTEND_PORT) --strictPort
 
 start:
-	pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1 -BackendPort $(BACKEND_PORT) -FrontendPort $(FRONTEND_PORT)
+	$(UV) run --no-project python scripts/dev.py start
 
 stop:
-	pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/stop-dev.ps1 -BackendPort $(BACKEND_PORT) -FrontendPort $(FRONTEND_PORT)
+	$(UV) run --no-project python scripts/dev.py stop
 
 test: test-backend test-frontend
 

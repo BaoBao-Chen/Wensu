@@ -66,9 +66,10 @@ backend/eval/datasets/*.full
 backend/data/*.log
 backend/data/*.log.err
 
-# ---- 可比性缓存运行产物（质心二进制 / 命中统计），快照入库作为可复用资产 ----
+# ---- 可比性缓存运行产物（质心二进制 / 命中统计 / 运行快照，均不入库）----
 backend/data/comparability/centroids/
 backend/data/comparability/cache_stats.json
+backend/data/comparability/comparability_snapshot.json
 
 # ---- P7 补题过程的中间产物（本地临时，不入库）----
 backend/eval/datasets/_p7_work/
