@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Check,
@@ -195,9 +195,9 @@ export function ComparePage() {
   const machine = resolveMachine(selected, matrix, allDocIds)
   const pickIds = selected
 
-  /** 本地派生某篇与首篇的结论（仅选一篇时） */
+  /** 本地派生某篇与首篇的结论（仅选一篇时）；首篇自身不参与配对判定，避免被误标为不可比 */
   const candFor = (id: string): DerivedCandidate | undefined => {
-    if (selected.length !== 1) return undefined
+    if (selected.length !== 1 || id === selected[0]) return undefined
     return deriveCandidate(index, selected[0], id)
   }
 
@@ -213,7 +213,11 @@ export function ComparePage() {
       setCapHint(`最多选择 ${MAX_DOCS} 篇文档，已达上限`)
       return
     }
-    if (machine === 'EVALUATING') return
+    if (machine === 'EVALUATING') {
+      setCapHint('可比性正在计算中，请稍候几秒再添加下一篇')
+      toast('可比性正在计算中，请稍候再试', 'warn')
+      return
+    }
     // M-049：不论当前选了 0 篇还是 1 篇，非就绪 / 不可比文档一律拦截并给原因
     const doc = docs.find((d) => d.doc_id === id)
     const check = canAddDoc({ targetId: id, targetStatus: doc?.status, selected, matrix })
@@ -231,7 +235,7 @@ export function ComparePage() {
     setDims((prev) => (prev.includes(dim) ? prev.filter((d) => d !== dim) : [...prev, dim]))
   }
 
-  const runDetail = async (force = false) => {
+  const runDetail = async (force = false, bypassFeasibility = force) => {
     if (pickIds.length < 2) return
     setDetailError(null)
     try {
@@ -240,12 +244,15 @@ export function ComparePage() {
         question: question.trim() || undefined,
         dimensions: dims,
         // Q-14：默认复用「同文档 + 同维度 + 同题面」的上次结果，保证同一输入稳定可复现；
-        // 只有用户明确点「重算一次」才 force 重跑（结果会变）
+        // 只有用户明确点「重算一次」或「强制查看」才 force 重跑（结果会变）
         force,
+        bypassFeasibility,
       })
       setDetail(res)
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : '对比详情请求失败，请重试。')
+      const msg = err instanceof Error ? err.message : '对比详情请求失败，请重试。'
+      setDetailError(msg)
+      toast(`对比生成失败：${msg}`, 'error')
     }
   }
 
@@ -258,6 +265,7 @@ export function ComparePage() {
       const res = await request<FeasibilityResult>('/compare/feasibility', {
         method: 'POST',
         body: { left_doc_id: base, right_doc_id: other },
+        timeoutMs: 20_000,
       })
       if (!res.feasible) return { ok: false, verdict: res }
     }
@@ -271,7 +279,8 @@ export function ComparePage() {
     setPrecheckError(null)
     setExportError(null)
     if (force) {
-      await runDetail()
+      // 强制查看：跳过后端可行性闸门，直接给参考对比
+      await runDetail(true, true)
       return
     }
     setPrecheck({ ...IDLE_PRECHECK, status: 'pending' })
@@ -287,15 +296,40 @@ export function ComparePage() {
           components: v.components,
           degraded: v.degraded,
         })
+        toast('未通过可比性预检，可查看下方原因或点击「强制查看对比详情」', 'warn')
         return
       }
       setPrecheck(IDLE_PRECHECK)
       await runDetail()
     } catch (err) {
       setPrecheck(IDLE_PRECHECK)
-      setPrecheckError(describeFeasibilityError(err))
+      const desc = describeFeasibilityError(err)
+      setPrecheckError(desc)
+      toast(`${desc.title}：${desc.message}`, 'error')
     }
   }
+
+  // 点击对比或产生新结果/错误时，自动把反馈区域滚动进视野，避免“按钮下方屏幕外变了但用户看不见”
+  const resultRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const active =
+      precheck.status === 'pending' ||
+      precheck.status === 'refused' ||
+      detailMutation.isPending ||
+      detail != null ||
+      detailError != null ||
+      precheckError != null
+    if (active) {
+      resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    precheck.status,
+    detailMutation.isPending,
+    detail,
+    detailError,
+    precheckError,
+  ])
 
   // ---- 历史回读（P-08）----
   const restored = useCompareByIdApi(restoringId)
@@ -511,9 +545,9 @@ export function ComparePage() {
           const on = pickIds.includes(p.doc_id)
           const cand = candFor(p.doc_id)
           const statusNotReady = !isDocReady(p.status)
-          const blocked = machine === 'READY' && cand?.state === 'blocked'
-          const unknown = machine === 'READY' && cand?.state === 'unknown'
-          const disabled = blocked || unknown || statusNotReady || machine === 'EVALUATING'
+          const blocked = !on && machine === 'READY' && cand?.state === 'blocked'
+          const unknown = !on && machine === 'READY' && cand?.state === 'unknown'
+          const disabled = !on && (blocked || unknown || statusNotReady || machine === 'EVALUATING')
           const reason = statusNotReady ? statusBlockReason(p.status) : cand?.reason
           const dup = (nameCounts.get(p.doc_name) ?? 0) > 1
           const cls = [
@@ -617,7 +651,15 @@ export function ComparePage() {
           disabled={pickIds.length < 2 || busy}
         >
           {detailMutation.isPending ? <Loader2 size={16} className="spin" /> : <Columns2 size={16} />}
-          {pickIds.length === 0 ? '请先选择第一篇文档' : pickIds.length === 1 ? '请再选一篇文档' : '开始对比'}
+          {busy
+            ? precheck.status === 'pending'
+              ? '正在预检…'
+              : '正在生成对比…'
+            : pickIds.length === 0
+              ? '请先选择第一篇文档'
+              : pickIds.length === 1
+                ? '请再选一篇文档'
+                : '开始对比'}
         </button>
       </div>
 
@@ -628,6 +670,7 @@ export function ComparePage() {
         </div>
       )}
 
+      <div ref={resultRef} className="cmp-result-anchor" style={{ scrollMarginTop: 72 }}>
       <div className="cmp-status-bar">
         <span className="stage-badge">
           {hasResult
@@ -909,10 +952,17 @@ export function ComparePage() {
           </button>
         </div>
       ) : busy ? (
-        <div className="cmp-skeleton">
-          <div className="cmp-skel-card" />
-          <div className="cmp-skel-card" />
-          <div className="cmp-skel-card" />
+        <div>
+          <p className="cmp-run-hint" role="status" aria-live="polite" style={{ margin: '0 0 10px' }}>
+            {precheck.status === 'pending'
+              ? '正在进行可比性预检，请稍候…'
+              : '预检已通过，正在检索证据并调用大模型生成对齐表、差异卡与对齐度（首次约 30～90 秒）…'}
+          </p>
+          <div className="cmp-skeleton">
+            <div className="cmp-skel-card" />
+            <div className="cmp-skel-card" />
+            <div className="cmp-skel-card" />
+          </div>
         </div>
       ) : (
         <div className="placeholder-grid">
@@ -927,6 +977,7 @@ export function ComparePage() {
       )}
 
       {/* P-08 历史对比列表 */}
+      </div>
       <HistoryList items={historyQuery.data ?? []} activeId={restoringId} onOpen={openHistory} />
     </section>
   )

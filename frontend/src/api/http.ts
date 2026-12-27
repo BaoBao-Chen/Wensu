@@ -20,6 +20,23 @@ interface RequestOptions {
   body?: unknown
   query?: Record<string, string | number | boolean | undefined>
   headers?: Record<string, string>
+  timeoutMs?: number
+}
+
+function formatDetail(detail: unknown, fallback: string): string {
+  if (detail === undefined || detail === null) return fallback
+  if (typeof detail === 'string') return detail || fallback
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((it) => (it && typeof it === 'object' && 'msg' in it ? String((it as { msg: unknown }).msg) : String(it)))
+      .filter(Boolean)
+    return msgs.length ? msgs.join('；') : fallback
+  }
+  if (typeof detail === 'object') {
+    const obj = detail as Record<string, unknown>
+    if (typeof obj.message === 'string' && obj.message) return obj.message
+  }
+  return String(detail)
 }
 
 function buildQuery(query?: RequestOptions['query']): string {
@@ -34,7 +51,11 @@ function buildQuery(query?: RequestOptions['query']): string {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, query, headers } = options
+  const { method = 'GET', body, query, headers, timeoutMs } = options
+  const controller = timeoutMs ? new AbortController() : undefined
+  const timer = controller && timeoutMs
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : undefined
   let res: Response
   try {
     res = await fetch(`${API_BASE}${path}${buildQuery(query)}`, {
@@ -44,18 +65,25 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller?.signal,
     })
   } catch (err) {
+    if (controller?.signal.aborted) {
+      throw new ApiError(
+        `请求超时（等待超过 ${Math.round((timeoutMs ?? 0) / 1000)} 秒），服务或外部模型当前无响应，请稍后重试`,
+        0,
+      )
+    }
     throw new ApiError(err instanceof Error ? err.message : '网络请求失败', 0)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 
   if (!res.ok) {
     let detail = `请求失败（${res.status}）`
     try {
-      const json = (await res.json()) as { detail?: string | object }
-      if (json.detail !== undefined) {
-        detail = typeof json.detail === 'string' ? json.detail : JSON.stringify(json.detail)
-      }
+      const json = (await res.json()) as { detail?: unknown }
+      detail = formatDetail(json.detail, detail)
     } catch {
       // 非 JSON 错误体，保留默认文案
     }

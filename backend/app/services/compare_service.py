@@ -70,6 +70,12 @@ class CompareValidationError(CompareError):
     status_code = 400
 
 
+class CompareUpstreamError(CompareError):
+    """向量/模型等外部依赖不可用（503），避免直接抛 500 裸错误"""
+
+    status_code = 503
+
+
 class DocumentNotFoundError(CompareError):
     """文档不存在（404）"""
 
@@ -451,6 +457,7 @@ class CompareService:
         collection: Optional[str] = None,
         dimensions: Optional[List[str]] = None,
         force: bool = False,
+        bypass_feasibility: bool = False,
     ) -> Dict[str, Any]:
         """逐文档返回本题下的证据片段列表、回答摘要与跨文档差异点。
 
@@ -490,14 +497,29 @@ class CompareService:
 
         # 可行性闸门：与预检 /api/compare/feasibility 同一套 judge 口径。
         # 历史结果命中可直接回读；新生成的不可比组合在此拒绝，不写 comparisons 表。
-        if self._feasibility_checker is not None:
+        # 用户显式点击「强制查看对比详情」（bypass_feasibility=True）时放行作为参考。
+        if self._feasibility_checker is not None and not bypass_feasibility:
             self._feasibility_checker(docs)
 
+        retrieve_errors: List[str] = []
+
+        def _safe_retrieve(d: str) -> List[Candidate]:
+            try:
+                return self._retrieve_detail_one(d, question, collection)
+            except Exception as exc:  # noqa: BLE001 - 嵌入/检索外部异常统一捕获，不裸抛 500
+                logger.warning(f"[对比详情] 文档 {d} 检索失败: {exc}")
+                retrieve_errors.append(str(exc))
+                return []
+
         with ThreadPoolExecutor(max_workers=min(max(len(docs), 1), 8)) as pool:
-            retrieved = list(
-                pool.map(lambda d: self._retrieve_detail_one(d, question, collection), docs)
-            )
+            retrieved = list(pool.map(_safe_retrieve, docs))
         candidates: Dict[str, List[Candidate]] = dict(zip(docs, retrieved))
+        # 全部文档都因外部依赖异常失败（而非真的无相关片段）时，明确报 503 而不是产出假空结果
+        if retrieve_errors and len(retrieve_errors) == len(docs):
+            raise CompareUpstreamError(
+                "向量检索服务当前无响应（嵌入接口请求超时或异常），对比暂时无法生成。"
+                "请稍后重试，或检查 SiliconFlow 向量服务/账号状态。"
+            )
 
         if any(candidates.values()):
             analyzed = self._analyze_detail(docs, candidates, question, dims)
@@ -512,10 +534,14 @@ class CompareService:
 
         staged_matrix = analyzed.get("matrix") or []
         # 对齐度基于完整阶段 2 矩阵计算（缺信号分项为 None），不参与预检门槛；
-        # 矩阵展示再按勾选维度过滤，避免过滤后某篇无信号把对齐度整体压成 None
-        alignment = compare_alignment.compute_alignment(
-            docs, staged_matrix, embedder=self._get_embedder()
-        )
+        # 对齐度内部若再次调用嵌入接口失败，降级为 None（前端显「—」），绝不让整个对比 500
+        try:
+            alignment = compare_alignment.compute_alignment(
+                docs, staged_matrix, embedder=self._get_embedder()
+            )
+        except Exception as exc:  # noqa: BLE001 - 对齐度外部依赖失败降级
+            logger.warning(f"[对比详情] 对齐度计算失败，降级为 null: {exc}")
+            alignment = None
         matrix = self._filter_matrix_by_dims(staged_matrix, dims)
         difference_cards = analyzed.get("difference_cards") or []
 

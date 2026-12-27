@@ -64,6 +64,10 @@ class CompareDetailRequest(BaseModel):
             "重复对比得到完全一致的对齐度与差异数；true 时强制重跑（会重新调模型）"
         ),
     )
+    bypass_feasibility: bool = Field(
+        default=False,
+        description="用户点击「强制查看对比详情」时为 true：跳过可行性闸门生成参考对比",
+    )
 
     @field_validator("question")
     @classmethod
