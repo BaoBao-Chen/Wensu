@@ -17,26 +17,13 @@ pytest-cache-files-*/
 .env.local
 *.key
 
-# ---- 运行期数据（向量库 / 上传件 / SQLite / 日志）----
-# 逐目录忽略内容、保留 .gitkeep：不能只写 backend/data/* 再取反，父目录被排除后取反无效
-backend/data/uploads/*
-!backend/data/uploads/.gitkeep
-backend/data/chroma_db/*
-!backend/data/chroma_db/.gitkeep
-backend/data/app/*
-!backend/data/app/.gitkeep
-backend/data/logs/*
-!backend/data/logs/.gitkeep
+# ---- 本地运行数据（backend/data 整目录不入库：语料/上传件/OCR/向量库/SQLite/快照/日志）----
+# 新克隆仓库后端启动时由 config.py / db.py 自动 mkdir 创建子目录，无需 .gitkeep 占位
+backend/data/
 backend/logs/
 *.log
 
-# ---- 本地语料（真实学位论文 PDF，版权属原作者，仅本地评测，不分发）----
-# 只忽略 PDF 本体，保留 文档清单.md / 文档清单.json 作为来源与选型记录
-backend/data/corpus/theses/*.pdf
-backend/data/corpus/theses/*.docx
-
-# ---- 离线 OCR 产物（扫描件派生 markdown / 原始 jsonl，版权同原论文，仅本地评测）----
-backend/data/ocr/
+# ---- 离线 OCR 产物与派生缓存均已包含在 backend/data/ 内，禁止取消忽略、禁止提交 ----
 
 # ---- 评测运行产物（逐题明细 / 扫描件 dump / 双评原始输出，含大段原文，不入库）----
 backend/eval/results/
@@ -66,13 +53,6 @@ Thumbs.db
 backend/eval/_work_*.txt
 backend/eval/_work_*
 backend/eval/datasets/*.full
-backend/data/*.log
-backend/data/*.log.err
-
-# ---- 可比性缓存运行产物（质心二进制 / 命中统计 / 运行快照，均不入库）----
-backend/data/comparability/centroids/
-backend/data/comparability/cache_stats.json
-backend/data/comparability/comparability_snapshot.json
 
 # ---- P7 补题过程的中间产物（本地临时，不入库）----
 backend/eval/datasets/_p7_work/
