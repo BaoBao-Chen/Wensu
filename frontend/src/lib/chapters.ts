@@ -86,3 +86,35 @@ export function findChapter(
   }
   return null
 }
+
+/** 摘要默认折叠时的字符阈值：超过该长度才提供「展开 / 收起」 */
+export const SUMMARY_TOGGLE_CHARS = 120
+
+/**
+ * 摘要是否超出折叠阈值（需要展开 / 收起按钮）。
+ * 空值、非字符串或阈值非法时一律返回 false，避免误渲染按钮。
+ */
+export function summaryNeedsToggle(
+  text: string | null | undefined,
+  maxChars: number = SUMMARY_TOGGLE_CHARS,
+): boolean {
+  if (text == null) return false
+  if (typeof text !== 'string') return false
+  if (!Number.isFinite(maxChars) || maxChars <= 0) return false
+  return text.length > maxChars
+}
+
+/**
+ * 章节行的页码标签：
+ * - 起止页都有 → `p.12–15`；仅有起始页 → `p.12`；都缺 → `—`。
+ */
+export function chapterPageLabel(
+  pageStart: number | null | undefined,
+  pageEnd: number | null | undefined,
+): string {
+  const start = pageStart ?? null
+  const end = pageEnd ?? null
+  if (start == null) return '—'
+  if (end == null || end === start) return `p.${start}`
+  return `p.${start}–${end}`
+}

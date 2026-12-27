@@ -64,7 +64,8 @@ import type {
   OcrDocStatus,
 } from '@/api/types'
 import { formatRelativeTime } from '@/lib/utils'
-import { flattenTree, findChapter, chapterId } from '@/lib/chapters'
+import { flattenTree, findChapter, chapterId, chapterPageLabel } from '@/lib/chapters'
+import { SummaryText } from '@/components/SummaryText'
 import {
   createJobState,
   reduceJobEvent,
@@ -1055,8 +1056,8 @@ export function LibraryPage() {
                       className="doc-title rename-target"
                       role="button"
                       tabIndex={0}
-                      title="双击改名（Enter 保存 / Esc 取消）"
-                      aria-label={`双击改名：${doc.doc_name}`}
+                      title={doc.doc_name}
+                      aria-label={`双击改名：${doc.doc_name}（Enter 保存 / Esc 取消）`}
                       onDoubleClick={(e) => {
                         e.stopPropagation()
                         startRename(doc)
@@ -1264,7 +1265,7 @@ export function LibraryPage() {
             {documentSummary && (
               <div className="sum-card">
                 <div className="lbl">全文摘要</div>
-                <p>{documentSummary.summary}</p>
+                <SummaryText text={documentSummary.summary} lineClamp={4} />
               </div>
             )}
 
@@ -1319,8 +1320,11 @@ export function LibraryPage() {
                       <span className="tree-spacer" />
                     )}
                     <span className="no">{String(i + 1).padStart(2, '0')}</span>
-                    <span className="nm" onClick={() => openChapter(node)}>{node.title}</span>
-                    <span className="pg">p.{node.page_start ?? '—'}</span>
+                    <span className="nm" onClick={() => openChapter(node)}>
+                      {node.title}
+                      {node.has_summary && <span className="chap-sum-dot" title="已有章节摘要" />}
+                    </span>
+                    <span className="pg">{chapterPageLabel(node.page_start, node.page_end)}</span>
                   </div>
                 ))}
               </>
@@ -1328,15 +1332,14 @@ export function LibraryPage() {
 
             <div className="sum-card">
               <div className="lbl">本章一句话摘要</div>
-              {chapterSummaryText ? (
-                <p>{chapterSummaryText}</p>
-              ) : (
-                <p style={{ color: 'var(--ink-4)' }}>
-                  {chapterGenerateDisabled.disabled
+              <SummaryText
+                text={chapterSummaryText}
+                placeholder={
+                  chapterGenerateDisabled.disabled
                     ? chapterGenerateDisabled.reason
-                    : '本章摘要尚未生成，点击下方按钮由模型按目录提炼。'}
-                </p>
-              )}
+                    : '本章摘要尚未生成，点击下方按钮由模型按目录提炼。'
+                }
+              />
               <div className="sum-foot">
                 <button
                   className="btn sm"

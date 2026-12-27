@@ -284,3 +284,137 @@
 .lib-empty {
   grid-column: 1 / -1;
 }
+
+/* ============================================================
+   人性化展示改造（2026-12-27）：拖拽区响应式、文档卡可读性、
+   章节树层级与摘要折叠。仅作用于文档库域，不污染 compare 等页面。
+   ============================================================ */
+
+/* —— 上传拖拽区：窄屏图标 + 文案横排、文案正常换行、居中、有最小宽度 —— */
+.dropzone {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 12px;
+  column-gap: 16px;
+}
+
+.dz-ico {
+  flex: 0 0 42px;
+}
+
+.dz-txt {
+  flex: 1 1 200px;
+  min-width: 0;
+  text-align: center;
+}
+
+.dz-txt h4 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.dz-txt p {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* 任务列表窄屏整体折到下一行，不再挤占文案宽度导致逐字竖排 */
+.dz-files {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+/* —— 文档卡：名称单行省略 + 悬浮全名；元数据 / 标签可读性 —— */
+.doc-main {
+  min-width: 0;
+}
+
+.doc-title {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.doc-sub {
+  gap: 7px;
+}
+
+.doc-sub span {
+  white-space: nowrap;
+}
+
+.doc-sub .sep {
+  flex: 0 0 auto;
+}
+
+/* 分类下拉：留出文字空间，避免标签内挤压截断 */
+.cat-pill select {
+  max-width: 120px;
+  white-space: nowrap;
+}
+
+/* —— 章节树：层级缩进清晰、标题省略、页码标签可读 —— */
+.chap.tree {
+  min-width: 0;
+}
+
+.chap.tree .nm {
+  min-width: 0;
+}
+
+/* 页码做成小徽章，与标题文字拉开层级（仅章节树，不影响 compare 的 .pg） */
+.chap.tree .pg {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--paper-2);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* 已有章节摘要的小点标记 */
+.chap-sum-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--jade-soft);
+  margin-left: 6px;
+}
+
+/* —— 摘要折叠文本（SummaryText）：默认 clamp，超出可展开 / 收起 —— */
+.panel .summary-text {
+  min-width: 0;
+}
+
+.panel .summary-text p {
+  margin: 0;
+  overflow: hidden;
+}
+
+.panel .summary-text p.summary-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.panel .summary-text .sum-placeholder {
+  color: var(--ink-4);
+}
+
+.panel .summary-toggle {
+  margin-top: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: 500 11px var(--sans);
+  color: var(--jade);
+  cursor: pointer;
+}
+
+.panel .summary-toggle:hover {
+  color: var(--jade-d);
+  text-decoration: underline;
+}

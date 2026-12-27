@@ -4,6 +4,9 @@ import {
   defaultExpandedIds,
   flattenTree,
   findChapter,
+  summaryNeedsToggle,
+  chapterPageLabel,
+  SUMMARY_TOGGLE_CHARS,
 } from './chapters'
 
 const raw = [
@@ -58,5 +61,35 @@ describe('findChapter（深度优先查找）', () => {
     const tree = normalizeChapterTree(raw)
     expect(findChapter(tree, 'c1-1')?.title).toBe('1.1 背景')
     expect(findChapter(tree, 'missing')).toBeNull()
+  })
+})
+
+describe('summaryNeedsToggle（摘要折叠阈值判定）', () => {
+  it.each([null, undefined, ''])('空值 %s → false（不渲染展开按钮）', (text) => {
+    expect(summaryNeedsToggle(text)).toBe(false)
+  })
+
+  it('短于阈值 → false；超过默认阈值 → true', () => {
+    expect(summaryNeedsToggle('一'.repeat(SUMMARY_TOGGLE_CHARS))).toBe(false)
+    expect(summaryNeedsToggle('一'.repeat(SUMMARY_TOGGLE_CHARS + 1))).toBe(true)
+  })
+
+  it('自定义阈值生效；非法阈值按 false 处理', () => {
+    expect(summaryNeedsToggle('abcdef', 3)).toBe(true)
+    expect(summaryNeedsToggle('abcdef', 6)).toBe(false)
+    expect(summaryNeedsToggle('abcdef', NaN)).toBe(false)
+    expect(summaryNeedsToggle('abcdef', 0)).toBe(false)
+  })
+})
+
+describe('chapterPageLabel（章节页码标签）', () => {
+  it.each([
+    [12, 15, 'p.12–15'],
+    [12, null, 'p.12'],
+    [12, 12, 'p.12'],
+    [null, 15, '—'],
+    [null, null, '—'],
+  ])('start=%s end=%s → %s', (start, end, expected) => {
+    expect(chapterPageLabel(start, end)).toBe(expected)
   })
 })
