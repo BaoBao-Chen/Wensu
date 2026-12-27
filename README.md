@@ -1,9 +1,16 @@
-把项目交给智能体。
+## 一、准备好这些 **API_KEY** ，放到`backend\.env中`:
 
-双手离开键盘，准备好麦克风。
+- LLM_API_KEY：[DeepSeek](https://platform.deepseek.com/usage) 
+- EMBEDDING_API_KEY：[硅基流动](https://cloud.siliconflow.cn/me/account/ak) 
+- PADDLEOCR_TOKEN：[PaddleOCR](https://aistudio.baidu.com/paddleocr) 
 
-然后想怎么玩儿，就怎么玩！
+  > 单击API按钮，从 `PaddleOCR-VL-1.8` 中找 `TOKEN` 对应的值
+- JUDGE_LLM_API_KEY：[千问AI](https://platform.qianwenai.com/home/api-keys?region=cn-beijing)
 
 ---
 
-[SKILL说明书](agent-docs/skills-user-guide.md) 是专门给真人准备的，抽空读一读有好处（当然了，不读也行，不强求）
+## 二、让智能体读 `AGENT.md`。
+
+---
+
+## Tips:[SKILL说明书](agent-docs/skills-user-guide.md) 是一个高质量读物。

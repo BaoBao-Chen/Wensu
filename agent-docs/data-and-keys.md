@@ -56,7 +56,7 @@
 
 ### `.env` 文件排版约定（人与 AI 都要遵守）
 `backend/.env` 与 `backend/.env.example` 采用统一三段式排版：
-1. **第一段（文件最上方）＝ API Key 专区**：4 个需真人申请的 Key（`LLM_API_KEY`、`EMBEDDING_API_KEY`、`PADDLEOCR_TOKEN`、`JUDGE_LLM_API_KEY`）置顶排列，**每个 Key 正上方注释里写对应申请官网 URL**；`RERANK_API_KEY` 紧随嵌入 Key 作为可选占位（真实 `.env` 里保持 `# RERANK_API_KEY=` 注释即可，留空自动复用嵌入 Key）。
+1. **第一段（文件最上方）＝ API Key 专区**：4 个需真人申请的 Key（`LLM_API_KEY`、`EMBEDDING_API_KEY`、`PADDLEOCR_TOKEN`、`JUDGE_LLM_API_KEY`）置顶留空排列（**这是用户专门排好的版式：Key 上方不写网址注释，Agent 不得擅自往里插 URL 注释或重排**；官网申请网址统一见根目录 `README.md` 第一部分与本文第 5 节表）；`RERANK_API_KEY` 作为可选占位保持注释（`# RERANK_API_KEY=`，留空自动复用嵌入 Key）。**`.env.example` 除 4 个密钥留空外，其余参数值必须与作者本机 `.env` 一致**（配合“只私发 `backend/data`”场景，让克隆者只填 4 个 Key 即得到与作者相同的运行配置；`.env.example` 额外保留的 `SUMMARY_*`/`COMPARE_*` 等行均已核对与 `config.py` 默认值一致）。
 2. **第二段（上半部常改区）＝ 模型/接口/阈值等常用配置**：模型名、接口 Base URL、检索与防幻觉阈值、切块策略、OCR 端点与模型、评审器参数、服务端口与跨域。
 3. **第三段（底部默认区）＝ 一般不改的路径与缓存参数**：向量库路径、默认集合名、数据库路径、总结与对比默认参数。
 **修改规则**：调整变量位置时严禁改动任何 `KEY=value` 值本身（脚本重排后用原文件逐键比对整行字符串校验）；以后新增配置必须归入对应区，`.env.example` 保持同款布局但所有 Key 值留空。改完 `.env` 需 `make stop && make start` 重启后端生效。
