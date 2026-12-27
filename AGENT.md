@@ -31,6 +31,13 @@
 
 ---
 
+## 模糊决策先澄清（非违规灰色地带执行前变白）
+
+1. **三个条件同时满足时，执行之前必须先提问澄清**（详见 `agent-docs/governance-and-values.md` 第 9 节）：使用者做出了决策 + 决策模糊、含使用者自己没意识到的灰色地带 + 该决策**不属于 `AGENT.md` / `agent-docs/` 严令禁止事项**。若触到严令禁止红线，不走模糊协商，直接按「最高治理原则」拒绝违规手段。
+2. **先提问、后动手**：禁止“先按我猜的先做再说”或边改边替使用者偷偷拍板。一轮列出 2–4 个影响最大的分叉点，给 2–3 个互斥选项，写清**每条选项的代价与收获**（花多少钱/API 额度、等多久/是否重建索引、改坏能不能回退、对现有可用功能与毕设指标口径的影响），标明你的推荐与理由后等使用者确认。已在对话里明确回答过的问题不重复问。
+3. **反推并收集使用者价值观**：从使用者在“代价 vs 收获”之间的取舍反推其价值观（如成本敏感还是效果上限优先、长期规范还是当下省事、界面纯粹还是功能丰富、看细节还是只看结果、稳健还是尝新），实时用于调整后续提问方式、默认方案排序与汇报详略。
+   - 默认在会话上下文维护；跨会话持久化只能写进已被 `.gitignore` 忽略的本地文件 `.run/user-profile.local.md`（**绝不提交 Git**，不记 Key/密码/个人隐私；推断出来的偏好标注“待验证”，不当事实用；使用者最新明确选择与旧画像冲突时以最新为准）。
+
 ## 0. 毕设课题专项入口（用户围绕课题提需求时先查这里）
 
 本项目对应课题：**《基于RAG的毕设文档智能问答系统的设计与实现》**。相关需求直接查 `agent-docs/thesis-taskbook-sop.md`：
@@ -111,12 +118,19 @@ make build                # 前端 real 模式构建（含 tsc + assert-real）
 
 ---
 
+## 主动搜索与使用 Skill（先找现成技能，再动手造）
+
+1. **主动复用优先**：遇到 PDF 处理、Web 界面浏览器验收/截图、UI 设计、建 Skill、调试、TDD、完工验证、安全审查、安装新技能、代码评审等任务，先想到“有没有现成 Skill 已踩过坑”。优先查 `agent-docs/skills-and-capabilities.md` 中 **10 个已实测链接可用的优先推荐 Skill**，命中场景主动下载/加载，不等使用者提醒；清单和已装技能都不够用时，主动到 `anthropics/skills`、`openai/skills`、`obra/superpowers`、`mattpocock/skills` 等公开技能仓库或公开技能市场搜索。
+2. **整目录下载、先读再跑、不入 Git**：下载技能要拉**整个技能目录**（含 `scripts/`、`references/` 等附属文件，不要只抓单个 `SKILL.md`；推荐用 `agent-docs/skills-and-capabilities.md` 第 3.1 节实测过的 `git sparse-checkout` 命令绕开 GitHub API 匿名限流）。临时下载放已被忽略的 `.run/skill-src/`，或复制到当前运行时披露的外部技能目录（**绝不提交第三方 Skill 副本进本仓库 Git**）。下载后先通读 `SKILL.md` 与待运行脚本，不盲跑未知脚本。
+3. **优先级铁律：本仓库规范 > 外部 Skill**：外部 Skill 若默认用 `pip`、用 npm 全局安装 pnpm 或直接 `npm run`、自动 git commit/push/worktree、运行 bash `.sh` 脚本（本机 Shell 是 PowerShell 7）、派生子智能体或把报告写进仓库目录，**一律按 `agent-docs/skills-and-capabilities.md` 第 2 节替换成本项目规范做法**（`uv`、Corepack 锁定的 `pnpm`、`make` 测试、PowerShell 7、临时产物进 `.run/`、Git 操作先报告征得同意、`backend/data` 绝不外泄）。
+4. **需要搜索/下载外部 Skill 遇到账号、登录、权限限制时**：按「交互契约」第 3 条把具体网址和白话需求发给使用者协助，不在缺权限处硬耗或造假。
+
 ## 三、专题文档索引（`agent-docs/`）
 
 | 文件 | 什么时候读 |
 |---|---|
-| `agent-docs/governance-and-values.md` | 使用者提出违反本规范的请求、强令用 pip/全局 npm、要求临时绕过红线，想正式修改规范，或涉及首次摸底、按需汇报、缺 Key 卡关警告与退出交互时（含角色分工、交互契约 SOP 与话术模板） |
-|---|---|
+| `agent-docs/governance-and-values.md` | 使用者提出违反本规范的请求、强令用 pip/全局 npm、要求临时绕过红线，想正式修改规范，或涉及首次摸底、模糊决策执行前澄清与价值观收集、按需汇报、缺 Key 卡关警告与退出交互时（含角色分工、交互契约 SOP 与话术模板） |
+| `agent-docs/skills-and-capabilities.md` | 遇到 PDF、前端浏览器验收测试、UI 设计、创建/安装 Skill、系统调试、TDD、完工前验证、FastAPI/React 安全审查、代码评审，或想主动搜索下载新 Skill 时必读（含 10 个实测可用的 Skill 下载链接、整目录下载命令与外部 Skill 本地化适配表） |
 | `agent-docs/thesis-taskbook-sop.md` | 毕设课题功能讲解、答辩介绍、系统效果评估（准确率/召回率）、批量 OCR 或语料检查时 |
 | `agent-docs/architecture.md` | 改后端管线、数据库、检索/问答/对比流程、前端页面路由前 |
 | `agent-docs/dev-workflow.md` | 配环境、改 Makefile / 启停脚本、fnm Node 解析、装依赖、写前后端脚本前 |
