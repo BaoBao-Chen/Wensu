@@ -72,6 +72,105 @@
 | **百度 AI Studio（PaddleOCR）** | https://aistudio.baidu.com/paddleocr | `PADDLEOCR_TOKEN`（离线论文扫描件 OCR，模型 **`PaddleOCR-VL-1.8`**） | 用于跑 PaddleOCR Job API 离线识别语料；日常在线问答不依赖它，但没跑过 OCR 的新语料需要它预处理 |
 | **千问平台** | https://platform.qianwenai.com/home/api-keys?region=cn-beijing | 千问模型 KEY：用于离线评测/双评中的**千问副评评审器**（`JUDGE_LLM_API_KEY` 或 `JUDGE_SECONDARY_API_KEY`，搭配对应 `*_BASE_URL` 与 `*_MODEL`），也可在需要时配给兼容 OpenAI 协议的 `LLM_*` | 需真人注册登录该平台并在控制台创建 API-KEY；注意选对区域（链接带 `region=cn-beijing`）与对应 OpenAI 兼容接入地址，协议为 `/responses` 时确认模型支持该端点，不支持就切 `chat` |
 
+### 5.1 Agent 先读本机 Key、实测能用就不找人要（标准 SOP，向人要 Key 前必做）
+
+> **对齐根目录 `README.md` 第一部分**：使用者按 README 指引把 4 个 Key 放到 **Windows 系统环境变量**（用户级 User 或系统级 Machine）中，再去让智能体读 `AGENT.md`。因此 **Agent 的第一动作是从本机把 Key 找出来并实测，而不是一上来把申请链接甩给用户**。只有本机确实没有、或实测确认不灵，才进入第 5 节与 `AGENT.md`「交互契约」第 3 条的索要/警告/退出流程。
+
+4 个 Key 变量名：`LLM_API_KEY`（DeepSeek）、`EMBEDDING_API_KEY`（硅基流动，Rerank 默认复用它）、`PADDLEOCR_TOKEN`（百度 PaddleOCR-VL-1.8）、`JUDGE_LLM_API_KEY`（千问副评）。
+
+#### Step 1 — 本机多来源收集并安全落到 `backend/.env`（已实测脚本）
+按下面优先级为每个变量找第一个非空值：`backend/.env` 已填值 → 当前进程环境变量（Process）→ Windows 用户级环境变量（User）→ Windows 系统级环境变量（Machine）→ 本仓库 `.run/` 下本地备份（如 `.run/.env.before-reorder.bak`，仅读取绝不入库）。
+
+找到后直接写入本地 `backend/.env`（不存在会先走 `make init-env` 从模板生成；只改对应 `KEY=` 行，其余行不动）。在**仓库根目录 PowerShell 7** 执行：
+
+```powershell
+$names = 'LLM_API_KEY','EMBEDDING_API_KEY','PADDLEOCR_TOKEN','JUDGE_LLM_API_KEY'
+$envPath = 'backend/.env'
+if (-not (Test-Path $envPath)) { make init-env | Out-Null }
+$lines = Get-Content -LiteralPath $envPath -Encoding UTF8
+$envMap = @{}
+foreach ($line in $lines) {
+  if ($line -match '^\s*([^#=\s]+)\s*=\s*(.*)$') { $envMap[$matches[1]] = $matches[2].Trim().Trim('"').Trim("'") }
+}
+foreach ($n in $names) {
+  $found = $null; $src = ''
+  $cands = @(
+    @($envMap[$n], 'backend/.env'),
+    @([Environment]::GetEnvironmentVariable($n, 'Process'), 'Process'),
+    @([Environment]::GetEnvironmentVariable($n, 'User'), 'User'),
+    @([Environment]::GetEnvironmentVariable($n, 'Machine'), 'Machine')
+  )
+  foreach ($pair in $cands) {
+    if ($pair[0] -and $pair[0].Trim()) { $found = $pair[0].Trim(); $src = $pair[1]; break }
+  }
+  if ($found) {
+    $pattern = '^' + [regex]::Escape($n) + '=.*$'
+    $newLine = "${n}=$found"
+    if ($envMap.ContainsKey($n)) {
+      $lines = @($lines | ForEach-Object { if ($_ -match $pattern) { $newLine } else { $_ } })
+    } else {
+      $lines = @($newLine) + @($lines)
+    }
+    Write-Output "$n : collected from $src (len=$($found.Length))"
+  } else {
+    Write-Output "$n : NOT found locally"
+  }
+}
+Set-Content -LiteralPath $envPath -Value $lines -Encoding utf8NoBom
+```
+
+**为什么必须落到 `backend/.env`，不能只靠系统环境变量**（代码级事实，别侥幸）：
+1. Windows 里刚设置的 User/Machine 环境变量**不会自动出现在已打开的终端或 Agent 宿主父进程的 `$env:` 中**；而 PowerShell 工具每次调用又是全新进程，上一轮临时设的 `$env:NAME` 下一轮就没了。`[Environment]::GetEnvironmentVariable($n, 'User'/'Machine')` 直接读注册表，无论终端多早打开都能读到最新值。
+2. 后端在线问答的 pydantic `Settings`（`app/config.py`）虽然环境变量优先于 `.env`，但**离线双评脚本**（`backend/eval/judge_clients.py` 的 `read_dotenv_file` + `resolve_judge_configs`）**只读 `.env` 文件解析出的字典和命令行参数，完全不读 `os.environ`**。所以不把系统环境变量里的 Key 写进 `backend/.env`，兄弟离线跑双评必然拿不到 Key。
+3. **旧环境变量盖新值防护**：pydantic `Settings` 与 `python-dotenv` 存在「进程环境变量里若已有同名变量会优先用环境变量值」的规则（踩坑记录见本文第 6 节）。若 Step 1 发现 `backend/.env` 与 User/Machine 环境变量里存着**两个不同的非空值**（常见于系统环境变量残留旧坏 Key），先用 Step 2 实测哪个灵；若系统环境变量里的已不灵，则写入 `.env` 后，在**同一次 PowerShell 调用里**执行 `$env:LLM_API_KEY = '<已验证灵的值>'; make start`（替换真实值或从 `.env` 读入 `$env:LLM_API_KEY`，让子进程继承正确值），并提醒用户清理或更新那条旧的系统环境变量。
+
+#### Step 2 — 最小真实请求实测「灵不灵」（只输出状态，绝不打印 Key）
+按需验证、不株连无关环节：
+- **当前只做日常在线问答 / 检索 / 对比**：只需实测 `EMBEDDING_API_KEY` 与 `LLM_API_KEY`；`PADDLEOCR_TOKEN`（仅新扫描件离线 OCR 用）和 `JUDGE_LLM_API_KEY`（仅离线双评副评用）留空或未验证时**不要卡死在线问答**。
+- **当前要做离线双评**：额外实测千问副评 Key；**当前要跑新扫描件 OCR**：另测 PaddleOCR Token（可用一次最小 OCR 任务鉴权或实际任务返回码判断，401 才算不灵）。
+
+在 `backend/` 目录下用 PowerShell 7 here-string 管道执行（下方脚本能同时测嵌入、DeepSeek 主对话、千问副评；脚本已在本机实测三平台均返回 `OK`）：
+
+```powershell
+@'
+from dotenv import dotenv_values
+from openai import OpenAI, APIStatusError, APIConnectionError
+cfg = dotenv_values('.env')
+checks = [
+    ('EMBEDDING_API_KEY', lambda: OpenAI(api_key=cfg.get('EMBEDDING_API_KEY'), base_url=cfg.get('EMBEDDING_BASE_URL'), timeout=15).embeddings.create(model=cfg.get('EMBEDDING_MODEL', 'Pro/BAAI/bge-m3'), input='ping')),
+    ('LLM_API_KEY', lambda: OpenAI(api_key=cfg.get('LLM_API_KEY'), base_url=cfg.get('LLM_BASE_URL'), timeout=20).chat.completions.create(model=cfg.get('LLM_MODEL', 'deepseek-flash'), messages=[{'role': 'user', 'content': 'ping'}], max_tokens=1)),
+    ('JUDGE_LLM_API_KEY', lambda: OpenAI(api_key=cfg.get('JUDGE_LLM_API_KEY'), base_url=cfg.get('JUDGE_BASE_URL'), timeout=30).chat.completions.create(model=cfg.get('JUDGE_MODEL', 'qwen4-max'), messages=[{'role': 'user', 'content': 'ping'}], max_tokens=1)),
+]
+for name, fn in checks:
+    if not (cfg.get(name) or '').strip():
+        print(f'{name}: EMPTY')
+        continue
+    try:
+        fn()
+        print(f'{name}: OK')
+    except APIStatusError as e:
+        print(f'{name}: HTTP {e.status_code}')
+    except APIConnectionError:
+        print(f'{name}: CONNECTION_ERROR')
+    except Exception as e:
+        print(f'{name}: ERROR {type(e).__name__}')
+'@ | uv run python -
+```
+若当前任务只做日常在线问答，可只跑 `EMBEDDING_API_KEY` 与 `LLM_API_KEY` 两项（删掉 `JUDGE_LLM_API_KEY` 那一项即可）。
+
+#### Step 3 — 结果分流（别把欠费或断网当成 Key 不灵）
+| 实测结果 | 含义 | Agent 正确动作 |
+|---|---|---|
+| `OK` | Key 有效可用 | **直接继续干活，绝不再向用户提申请 Key 链接**；改完 `.env` 若服务在跑需 `make stop && make start` 重启生效 |
+| `HTTP 401` / `HTTP 403` | Key 无效、被撤销、填错平台（或 PaddleOCR Token 失效） | 判“不灵” → 向用户白话索要新 Key（给官方直达链接；DeepSeek 新建 Key 页 `https://platform.deepseek.com/api_keys`，充值查余额页 `https://platform.deepseek.com/usage`） |
+| `HTTP 402` | **Key 是真的，但账户余额不足/欠费** | 向用户索要“去平台充值”，**不要让人家重新办 Key**；给对应平台控制台链接 |
+| `CONNECTION_ERROR` / `HTTP 502/503` / 超时 / SSL 报错 | 网络、代理或平台临时抖动，**不是 Key 失效的证据** | 先排查本机网络/代理或稍后重试（见 `toolchain-and-mirrors.md`），**严禁据此让用户重办 Key** |
+| `EMPTY` / `NOT found locally` | 本机各来源确实都没有 | 走 `AGENT.md` 交互契约第 3–4 条：第 1 次白话索要并给链接 → 屡次敷衍“继续”再警告、退出交互（只卡依赖该 Key 的环节） |
+
+#### 安全红线（不可违反）
+- 全程**绝不输出完整 Key**：日志、异常回显、工具输出、回复话术、测试断言里最多显示前 3–4 位前缀与长度（如 `pk-… len=51`），严禁 `print(key)` 或打印完整请求头。
+- 找到的 Key **只写本地 `backend/.env`**（`.gitignore` 已忽略），绝不写入任何 Git 跟踪文件、文档、`agent-docs/`、提交信息或私发给第三人的压缩包（用户私发包仅限 `backend/data`，本来就不含 `.env`）。
+
 ## 6. API Key 排错实战经验（“读环境变量失败，复制纯 KEY 成功”怎么查）
 本项目曾遇到：环境变量里读出来的 `EMBEDDING_API_KEY` 发请求失败，手动复制纯 Key 放进代码/请求里却成功。常见根因与标准排查步骤：
 1. **多个环境变量来源互相覆盖（最常见）**：
