@@ -37,6 +37,7 @@
 2. **先提问、后动手**：禁止“先按我猜的先做再说”或边改边替使用者偷偷拍板。一轮列出 2–4 个影响最大的分叉点，给 2–3 个互斥选项，写清**每条选项的代价与收获**（花多少钱/API 额度、等多久/是否重建索引、改坏能不能回退、对现有可用功能与毕设指标口径的影响），标明你的推荐与理由后等使用者确认。已在对话里明确回答过的问题不重复问。
 3. **反推并收集使用者价值观**：从使用者在“代价 vs 收获”之间的取舍反推其价值观（如成本敏感还是效果上限优先、长期规范还是当下省事、界面纯粹还是功能丰富、看细节还是只看结果、稳健还是尝新），实时用于调整后续提问方式、默认方案排序与汇报详略。
    - 默认在会话上下文维护；跨会话持久化只能写进已被 `.gitignore` 忽略的本地文件 `.run/user-profile.local.md`（**绝不提交 Git**，不记 Key/密码/个人隐私；推断出来的偏好标注“待验证”，不当事实用；使用者最新明确选择与旧画像冲突时以最新为准）。
+4. **深层多分支灰色地带用 `grilling` 技能踏平**：初始化已把 `grilling` 自动下载到本地 `.run/skill-src/grilling/SKILL.md`（方法细节与链接见 `agent-docs/skills-and-capabilities.md` 第 5 节）。把问题画成设计树，按当前可问边界（frontier）分轮提问，每题给推荐答案（措辞让用户回一句“是”即接受）并写清代价与收获；事实问题 Agent 自己查不问人、未经宿主允许不派子智能体；用户确认达成共识前不执行。严令禁止红线不作为“推荐答案”让用户点头放行。
 
 ## 0. 毕设课题专项入口（用户围绕课题提需求时先查这里）
 
@@ -105,8 +106,9 @@
 
 ```bash
 make doctor               # 检查工具链
-make setup                # 后端 uv sync + 前端 fnm Node 下 corepack.js pnpm install --frozen-lockfile
-make init-env             # 首次从 .env.example 生成 .env / .env.local（不覆盖已有文件）
+make setup                # 后端 uv sync + 前端 fnm Node 下 pnpm 安装 + 自动同步 27 个预置 Skill 到 .run/skill-src/（不入库）
+make init-env             # 首次从 .env.example 生成 .env / .env.local（不覆盖已有文件）+ 自动同步本地 Skill
+make skills               # 单独同步预置 Skill 到 .run/skill-src/（已就绪零网络跳过；--refresh 强制更新）
 make start                # 后台拉起 FastAPI(8000) + Vite(5173)
 make stop                 # 停掉归属本项目的进程树并确认端口释放
 make test                 # 后端 pytest 全量 + 前端 vitest 全量
@@ -118,19 +120,27 @@ make build                # 前端 real 模式构建（含 tsc + assert-real）
 
 ---
 
-## 主动搜索与使用 Skill（先找现成技能，再动手造）
+## 主动搜索与使用 Skill（先找现成技能，再动手造；预置技能初始化自动下载）
 
-1. **主动复用优先**：遇到 PDF 处理、Web 界面浏览器验收/截图、UI 设计、建 Skill、调试、TDD、完工验证、安全审查、安装新技能、代码评审等任务，先想到“有没有现成 Skill 已踩过坑”。优先查 `agent-docs/skills-and-capabilities.md` 中 **10 个已实测链接可用的优先推荐 Skill**，命中场景主动下载/加载，不等使用者提醒；清单和已装技能都不够用时，主动到 `anthropics/skills`、`openai/skills`、`obra/superpowers`、`mattpocock/skills` 等公开技能仓库或公开技能市场搜索。
-2. **整目录下载、先读再跑、不入 Git**：下载技能要拉**整个技能目录**（含 `scripts/`、`references/` 等附属文件，不要只抓单个 `SKILL.md`；推荐用 `agent-docs/skills-and-capabilities.md` 第 3.1 节实测过的 `git sparse-checkout` 命令绕开 GitHub API 匿名限流）。临时下载放已被忽略的 `.run/skill-src/`，或复制到当前运行时披露的外部技能目录（**绝不提交第三方 Skill 副本进本仓库 Git**）。下载后先通读 `SKILL.md` 与待运行脚本，不盲跑未知脚本。
-3. **优先级铁律：本仓库规范 > 外部 Skill**：外部 Skill 若默认用 `pip`、用 npm 全局安装 pnpm 或直接 `npm run`、自动 git commit/push/worktree、运行 bash `.sh` 脚本（本机 Shell 是 PowerShell 7）、派生子智能体或把报告写进仓库目录，**一律按 `agent-docs/skills-and-capabilities.md` 第 2 节替换成本项目规范做法**（`uv`、Corepack 锁定的 `pnpm`、`make` 测试、PowerShell 7、临时产物进 `.run/`、Git 操作先报告征得同意、`backend/data` 绝不外泄）。
-4. **需要搜索/下载外部 Skill 遇到账号、登录、权限限制时**：按「交互契约」第 3 条把具体网址和白话需求发给使用者协助，不在缺权限处硬耗或造假。
+1. **预置技能随初始化自动下载到 `.run/skill-src/`，内容永不进 Git**：
+   - 使用者克隆项目后运行 `make setup` / `make install` 或 `make init-env` 时，会自动调用 `scripts/sync_skills.py` 把本清单链接指向的 **27 个预置 Skill**（含 `grilling`、`find-skills`）整目录下载到仓库本地的 `.run/skill-src/<技能名>/SKILL.md`（含 `scripts/`、`references/` 等附属文件）。也可单独执行 `make skills` 补齐或 `--refresh` 更新。
+   - **Git 里只存链接，不存 Skill 实体**：下载链接与下载方式统一记录在 `agent-docs/skills-and-capabilities.md`（同步提交进仓库）；`.gitignore` 已显式忽略 `.run/skill-src/`、`.run/skill-cache/`、`.agents/skills/`、`.claude/skills/`、`.codex/skills/`（叠加已有 `.run/` 规则），**严禁 `git add -f` 把下载的 Skill 文件塞进提交**。提交前检查 `git diff --cached --name-status` 不含 Skill 目录。
+   - **下载失败不阻断初始化**：网络离线或 GitHub 超时只警告并返回 0，项目依赖安装照常完成；缺了的技能之后跑 `make skills` 补齐。使用技能时直接 `Read` `.run/skill-src/<技能名>/SKILL.md`（先通读再审脚本），无需往项目里建软链。
+2. **问题定义明确时，先用 `find-skills` 找现成方案，不让模型先裸推导**：
+   - 问题已定义明确时，先查本地 `.run/skill-src/` 已下载技能与当前运行时自带技能；没有匹配项就按 `.run/skill-src/find-skills/SKILL.md`（用法与链接见 `agent-docs/skills-and-capabilities.md` 第 6 节）先查 `https://skills.sh/` 排行榜并用 fnm 下的 `npx` 跑搜索（在仓库根目录执行）：
+     `uv run --no-project python scripts/fnm_node.py npx --yes skills find "<关键词>"`（可加 `--owner <组织>` 缩小可信来源；禁止绕开 fnm 直接敲系统 `npx`）。
+   - 搜到候选后按安装量（优先 1K+，警惕 <100）、来源口碑和 `skills.sh` 详情页核验；**清单外陌生技能先向用户展示来源与用途征得同意**，再用下面这条命令把整目录下载到本地忽略目录（**不用 `skills add` 往项目写软链**）：
+     `uv run --no-project python scripts/sync_skills.py --add <owner/repo>@<skill名>`
+     下载完 `Read` `.run/skill-src/<skill名>/SKILL.md` 开始干活。只有确实找不到现成 Skill 时，才转为模型自行推导实现，或向用户说明缺什么资源（给链接）。
+3. **问题还模糊时先用 `grilling`**：问题定义本身不清、灰色地带多时先用第 5 节 `grilling`（见「模糊决策先澄清」第 4 条）把需求问透，再用 `find-skills` 找工具。
+4. **优先级铁律：本仓库规范 > 外部 Skill**：外部 Skill 若默认用 `pip`、用 npm 全局安装 pnpm 或直接 `npm run`、自动 git commit/push/worktree、运行 bash `.sh` 脚本（本机 Shell 是 PowerShell 7）、派生子智能体、把报告/问卷/调研笔记写到当前目录或往 issue tracker 发内容，**一律按 `agent-docs/skills-and-capabilities.md` 第 4 节替换成本项目规范做法**（`uv`、Corepack 锁定的 `pnpm`、`make` 测试、PowerShell 7、临时产物进 `.run/`、Git 与外部系统写入先征得同意、`backend/data` 绝不外泄）。明确不安装 `pstack/skills` 里的 `principle-never-block-on-the-human` 等与本契约冲突技能（排除理由见 `skills-and-capabilities.md` 7.3）。
 
 ## 三、专题文档索引（`agent-docs/`）
 
 | 文件 | 什么时候读 |
 |---|---|
 | `agent-docs/governance-and-values.md` | 使用者提出违反本规范的请求、强令用 pip/全局 npm、要求临时绕过红线，想正式修改规范，或涉及首次摸底、模糊决策执行前澄清与价值观收集、按需汇报、缺 Key 卡关警告与退出交互时（含角色分工、交互契约 SOP 与话术模板） |
-| `agent-docs/skills-and-capabilities.md` | 遇到 PDF、前端浏览器验收测试、UI 设计、创建/安装 Skill、系统调试、TDD、完工前验证、FastAPI/React 安全审查、代码评审，或想主动搜索下载新 Skill 时必读（含 10 个实测可用的 Skill 下载链接、整目录下载命令与外部 Skill 本地化适配表） |
+| `agent-docs/skills-and-capabilities.md` | 需要主动查找/下载/使用 Skill、初始化自动下载机制说明、`grilling` 灰色地带拷问与 `find-skills` 现成方案搜索，以及 PDF、前端浏览器验收、调试、TDD、安全审查、代码评审等 27 个预置技能用法时必读 |
 | `agent-docs/thesis-taskbook-sop.md` | 毕设课题功能讲解、答辩介绍、系统效果评估（准确率/召回率）、批量 OCR 或语料检查时 |
 | `agent-docs/architecture.md` | 改后端管线、数据库、检索/问答/对比流程、前端页面路由前 |
 | `agent-docs/dev-workflow.md` | 配环境、改 Makefile / 启停脚本、fnm Node 解析、装依赖、写前后端脚本前 |

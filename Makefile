@@ -21,16 +21,17 @@ export VITE_PROXY_TARGET := http://127.0.0.1:8000
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install setup sync lock init-env \
+.PHONY: help install setup sync lock init-env skills \
         backend frontend dev-backend dev-frontend start stop \
         test test-backend test-frontend typecheck lint build \
         clean doctor
 
 help:
 	@echo WenSu Makefile targets:
-	@echo   make setup / install   安装全部依赖（后端 uv sync + 前端 pnpm install --frozen-lockfile）
+	@echo   make setup / install   安装全部依赖（后端 uv sync + 前端 pnpm install --frozen-lockfile + 同步本地 Agent Skill）
 	@echo   make lock              重新生成后端 uv.lock（修改 backend/pyproject.toml 后执行）
-	@echo   make init-env          首次初始化配置文件（复制 .env.example 为 .env / .env.local，不覆盖已有）
+	@echo   make init-env          首次初始化配置（复制 .env.example 为 .env / .env.local，不覆盖已有；同步本地 Agent Skill）
+	@echo   make skills            同步推荐 Agent Skill 到 .run/skill-src/（本地忽略目录，内容不入 Git）
 	@echo   make backend           前台启动后端 FastAPI  http://127.0.0.1:8000
 	@echo   make frontend          前台启动前端 Vite    http://127.0.0.1:5173
 	@echo   make start / stop      后台一键启动 / 停止前后端（Makefile + uv 原生管理，不依赖 PowerShell）
@@ -47,6 +48,7 @@ install: setup
 setup:
 	cd backend && $(UV) sync
 	cd frontend && $(PNPM) install --frozen-lockfile
+	$(UV) run --no-project python scripts/sync_skills.py
 
 sync:
 	cd backend && $(UV) sync
@@ -57,6 +59,10 @@ lock:
 init-env:
 	cd backend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('backend env ready')"
 	cd frontend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env.local')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('frontend env ready')"
+	$(UV) run --no-project python scripts/sync_skills.py
+
+skills:
+	$(UV) run --no-project python scripts/sync_skills.py
 
 doctor:
 	@echo make $(MAKE_VERSION) ready

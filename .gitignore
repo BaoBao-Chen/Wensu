@@ -46,6 +46,12 @@ frontend/coverage/
 
 # ---- 临时产物 ----
 .run/
+# 第三方 Agent Skill 本地缓存：下载内容只留本机，绝不 Git 追踪（只在 AGENT.md / agent-docs 存链接）
+.run/skill-src/
+.run/skill-cache/
+.agents/skills/
+.claude/skills/
+.codex/skills/
 tmp/
 .DS_Store
 Thumbs.db

@@ -3,6 +3,7 @@
 用法（供 Makefile 或脚本调用）：
     uv run --no-project python scripts/fnm_node.py node   # 输出带引号的 node.exe 路径
     uv run --no-project python scripts/fnm_node.py pnpm   # 输出带引号的 "<node>" "<corepack.js>" pnpm
+    uv run --no-project python scripts/fnm_node.py npx --yes skills find "query"  # 直接用 fnm 的 node 执行 npx-cli.js 透传参数
 
 设计要点：
 1. 版本固定读 frontend/.node-version（Node 属前端工具链；兼容兜底根目录 .node-version），只执行 `fnm exec --using=<ver>` 做只读探测，
@@ -143,6 +144,28 @@ def _quote(p: str | pathlib.Path) -> str:
     return '"' + str(p).replace('"', '\\"') + '"'
 
 
+def _resolve_npx_js(node_exe: pathlib.Path) -> pathlib.Path:
+    d = node_exe.parent
+    for c in (
+        d / "node_modules" / "npm" / "bin" / "npx-cli.js",
+        d / "lib" / "node_modules" / "npm" / "bin" / "npx-cli.js",
+        d.parent / "lib" / "node_modules" / "npm" / "bin" / "npx-cli.js",
+    ):
+        if c.is_file():
+            return c
+    raise FnmError(f"在 fnm Node 目录（{d}）下未找到 npm 自带的 npx-cli.js")
+
+
+def _run_npx(extra_args: list[str]) -> int:
+    node_exe, _ = resolve(ROOT)
+    npx_js = _resolve_npx_js(node_exe)
+    args = list(extra_args)
+    if args and args[0] == "--":
+        args = args[1:]
+    r = subprocess.run([str(node_exe), str(npx_js), *args], env=fnm_child_env(ROOT))
+    return r.returncode
+
+
 def main(argv: list[str]) -> int:
     action = argv[1] if len(argv) > 1 else ""
     try:
@@ -154,10 +177,12 @@ def main(argv: list[str]) -> int:
             node_exe, corepack_js = resolve(ROOT)
             print(f"{_quote(node_exe)} {_quote(corepack_js)} pnpm")
             return 0
+        if action == "npx":
+            return _run_npx(argv[2:])
     except (FnmError, OSError, subprocess.SubprocessError) as e:
         print(f"[fnm_node] 解析失败：{e}", file=sys.stderr)
         return 1
-    print("用法: python scripts/fnm_node.py <node|pnpm>", file=sys.stderr)
+    print("用法: python scripts/fnm_node.py <node|pnpm|npx [args...]>", file=sys.stderr)
     return 2
 
 

@@ -28,6 +28,11 @@
 
 > 仓库彻底只靠 `backend/pyproject.toml` 与 `backend/uv.lock` 管理后端依赖，不导出、不维护任何 `requirements*.txt` 文件。
 
+### 2.1 本地 Agent Skill 同步与 fnm 下的 `npx` 调用
+- **初始化自动同步本地 Skill**：`make setup`（含 `make install`）与 `make init-env` 末尾会自动执行 `scripts/sync_skills.py`，把 `AGENT.md` / `agent-docs/skills-and-capabilities.md` 中列链接的 27 个预置 Skill 下载到 `.run/skill-src/<技能名>/`。也可单独跑 `make skills`（已就绪则零网络跳过）或加 `--refresh` 强制更新上游版本。
+- **不入库且容错**：Skill 实体只存本机并被 `.gitignore` 忽略（`.run/skill-src/`、`.run/skill-cache/` 及 `.agents/skills/`、`.claude/skills/`、`.codex/skills/`），Git 里只提交链接文档；下载超时/离线只打印警告、返回退出码 0，绝不卡死 `make setup`。额外按需下载单个技能用 `uv run --no-project python scripts/sync_skills.py --add <owner/repo>@<skill>`（同样只落本地忽略目录）。
+- **运行 `npx` 工具（如 `find-skills` 的 `skills find`）**：必须走 `scripts/fnm_node.py npx`（直接用 fnm 对应版本 Node 跑 `npx-cli.js`，不依赖系统全局 Node 或 PowerShell `.ps1` shim），例如 `uv run --no-project python scripts/fnm_node.py npx --yes skills find "react testing"`。
+
 ## 3. 根 Makefile 编写微操（Windows 无 bash 环境也能跑）
 本机 Windows 上 GNU Make 默认 shell 是 **`cmd.exe`**，没有 `sh`/`bash`：
 1. **不要写 bash 语法**：禁止 `export VAR=...`（shell 语句）、`VAR=val cmd` 前缀赋值、`$(shell ...)` 里依赖 bash、`if [ ... ]`、反斜杠管道符 bash 语法。统一用 `cd 子目录 && 命令`。
