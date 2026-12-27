@@ -12,6 +12,8 @@
 
 `.gitignore` 已配置整目录忽略 `backend/data/`（不带任何 `.gitkeep` 例外），Git 索引中也已彻底移除所有 `backend/data/` 下文件。新克隆仓库首次启动后端时，`backend/app/config.py` 和 `backend/app/db.py` 会通过 `mkdir(parents=True, exist_ok=True)` 自动创建所需子目录，**不需要靠 `.gitkeep` 占位入库**。
 
+**跨机私发可移植性**：`doc_profile.centroid_path` 默认写入相对 `backend/` 根的 POSIX 相对路径（`data/comparability/centroids/...`），代码读取与 `delete_doc` 孤儿清理统一走 `_resolve_centroid_file`（相对路径按 `_BACKEND_ROOT` 解析，遇到旧电脑遗留的 `F:\...` 等绝对路径且本机不存在时按文件名在当前 `centroids/` 目录兜底找回），因此把整个 `backend/data` 私发给他人、放到任意目录都不会因路径前缀不同导致质心余弦静默按 0 计算。
+
 内部再分两档保护级别：
 
 ### A. 不可再生原件（打死不能删、不能清空）

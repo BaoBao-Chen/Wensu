@@ -255,6 +255,55 @@ def test_centroid_missing_detected_and_rebuilt(isolated_cache, tmp_path, monkeyp
     assert Path(prof["centroid_path"]).exists()
 
 
+def test_centroid_path_portable_across_machines(isolated_cache, tmp_path, monkeypatch):
+    """跨机迁移：默认 backend/ 内写入相对路径；旧绝对路径失效时按文件名在本机目录兜底；删除时不错删他人质心。"""
+    from app.services import comparability_cache as cc
+
+    # 1. backend/ 根内文件存相对 POSIX 路径（不依赖 cwd，不绑定 F:\ 盘）
+    fake_in_root = cc._BACKEND_ROOT / "data" / "comparability" / "centroids" / "demo.f32"
+    assert cc._store_path_for_centroid(fake_in_root) == "data/comparability/centroids/demo.f32"
+
+    # 2. 模拟本机已有一份质心，但库里存的是上一台电脑 F:\project\... 的旧绝对路径
+    from app.config import get_settings
+    from app.services.comparability_cache import read_centroid_f32, write_centroid_f32
+
+    local_vec = [0.25] * 1024
+    write_centroid_f32("mig_doc", "hash_mig", local_vec)
+    local_dir = cc._dir() / "centroids"
+    matched = [f.name for f in local_dir.glob("mig_doc_*.f32")]
+    assert len(matched) == 1
+    legacy_abs = r"F:\project\Wensu\backend\data\comparability\centroids" + "\\" + matched[0]
+    got = read_centroid_f32(legacy_abs)
+    assert got == local_vec
+
+    # 3. 相对路径记录 + delete_doc：解析到本机真实文件删除，孤儿扫描不误删其它仍被引用的质心
+    root_for_test = tmp_path / "fake_backend"
+    rel_a = "comparability/centroids/doc_a_vec.f32"
+    abs_a = root_for_test / rel_a
+    abs_a.parent.mkdir(parents=True, exist_ok=True)
+    abs_a.write_bytes(b"\x00" * cc._CENTROID_BYTES)
+    abs_b = root_for_test / "comparability/centroids/doc_b_vec.f32"
+    abs_b.write_bytes(b"\x01" * cc._CENTROID_BYTES)
+    monkeypatch.setattr(cc, "_BACKEND_ROOT", root_for_test)
+    monkeypatch.setenv("COMPARABILITY_DIR", str(root_for_test / "comparability"))
+    get_settings.cache_clear()
+
+    isolated_cache.upsert_profile(
+        doc_id="doc_a", source_hash="ha", discipline=None, discipline_conf=None,
+        centroid=None, terms=[], abstract_first=None, words=None, chapters=None,
+    )
+    isolated_cache.upsert_profile(
+        doc_id="doc_b", source_hash="hb", discipline=None, discipline_conf=None,
+        centroid=None, terms=[], abstract_first=None, words=None, chapters=None,
+    )
+    with isolated_cache._session() as conn:
+        conn.execute("UPDATE doc_profile SET centroid_path=? WHERE doc_id='doc_a'", (rel_a,))
+        conn.execute("UPDATE doc_profile SET centroid_path=? WHERE doc_id='doc_b'", (str(abs_b),))
+    isolated_cache.delete_doc("doc_a")
+    assert not abs_a.exists()
+    assert abs_b.exists()
+
+
 def test_null_discipline_pair_is_degraded(isolated_cache, tmp_path, monkeypatch):
     service = _stub_service(tmp_path)
     monkeypatch.setattr(

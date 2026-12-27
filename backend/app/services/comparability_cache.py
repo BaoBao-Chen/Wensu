@@ -112,9 +112,39 @@ def _centroid_path(doc_id: str, source_hash: str) -> Path:
     return _dir() / "centroids" / f"{doc_id}_{_short_hash(source_hash)}.f32"
 
 
+def _store_path_for_centroid(path: Path) -> str:
+    """入库路径：位于 backend/ 根下的默认库内文件存 POSIX 相对路径（跨机迁移可直接用）；
+    外部自定义目录（如测试 tmp_path）仍存绝对路径，保持调用方兼容。"""
+    resolved = path.resolve()
+    root = _BACKEND_ROOT.resolve()
+    if root in resolved.parents:
+        return resolved.relative_to(root).as_posix()
+    return str(path)
+
+
+def _resolve_centroid_file(path_str: str) -> Path:
+    """把库里的 centroid_path 解析为本机文件 Path（兼容相对路径与跨机旧绝对路径）。
+
+    顺序：① 原记录解析（绝对路径直用，相对路径按 backend/ 根解析，不依赖 cwd）→
+    ② 记录里的路径在本机不存在时，按纯文件名在当前 comparability_dir/centroids/ 下兜底找回 →
+    ③ 都找不到时返回当前 centroids 目录下的目标位置（供写方/删除方定位）。
+    """
+    raw = Path(path_str)
+    candidate = raw if raw.is_absolute() else (_BACKEND_ROOT / raw)
+    if candidate.exists():
+        return candidate
+    name = Path(path_str.replace("\\", "/")).name
+    if name:
+        local_candidate = _dir() / "centroids" / name
+        if local_candidate.exists():
+            return local_candidate
+        return local_candidate
+    return candidate
+
+
 # ---- 质心 f32 二进制（stdlib array，不引 numpy / 不存 JSON 数组）------------
 def write_centroid_f32(doc_id: str, source_hash: str, centroid: List[float]) -> str:
-    """写质心 f32，返回**绝对路径**；维度不符或写盘失败直接抛错，不静默降级。"""
+    """写质心 f32，返回入库路径字符串（默认 backend/ 内为可移植相对路径）；维度不符或写盘失败直接抛错，不静默降级。"""
     if len(centroid) != CENTROID_DIM:
         raise ValueError(
             f"质心维度错误: doc={doc_id} dim={len(centroid)} expected={CENTROID_DIM}"
@@ -133,16 +163,14 @@ def write_centroid_f32(doc_id: str, source_hash: str, centroid: List[float]) -> 
         except OSError as exc:
             logger.error("质心落盘失败 doc=%s: %s", doc_id, exc)
             raise
-    return str(path)
+    return _store_path_for_centroid(path)
 
 
 def read_centroid_f32(path: str) -> Optional[List[float]]:
-    """读质心；相对路径按后端根解析，存在性 / 维度 / 字节数不符返回 None。"""
+    """读质心；相对路径按 backend/ 根解析，旧绝对路径跨机失效时按文件名在本机 centroids 兜底；异常返回 None。"""
     if not path:
         return None
-    p = Path(path)
-    if not p.is_absolute():
-        p = _BACKEND_ROOT / p
+    p = _resolve_centroid_file(path)
     if not p.exists():
         return None
     try:
@@ -423,7 +451,7 @@ class ComparabilityCache:
             )
 
     def set_centroid(self, doc_id: str, source_hash: str, centroid: List[float]) -> str:
-        """仅重建/更新某篇质心 f32 与路径（不改动标签等其它字段）。返回绝对路径。"""
+        """仅重建/更新某篇质心 f32 与路径（不改动标签等其它字段）。返回入库路径字符串（默认目录下为相对路径）。"""
         path = write_centroid_f32(doc_id, source_hash, centroid)
         with self._session() as conn:
             conn.execute(
@@ -582,14 +610,18 @@ class ComparabilityCache:
             conn.execute("DELETE FROM doc_profile WHERE doc_id=?", (doc_id,))
         for f in centroid_files:
             try:
-                Path(f).unlink(missing_ok=True)
+                _resolve_centroid_file(f).unlink(missing_ok=True)
             except OSError:
                 pass
-        # 清孤儿质心：仍被其它 profile 引用的保留
-        referenced = {p["centroid_path"] for p in self.list_profiles() if p["centroid_path"]}
+        # 清孤儿质心：统一解析为本机绝对路径再比对，兼容库中混有相对路径或跨机旧绝对路径
+        referenced = {
+            str(_resolve_centroid_file(p["centroid_path"]).resolve())
+            for p in self.list_profiles()
+            if p["centroid_path"]
+        }
         removed_orphans = 0
         for f in _dir().glob("centroids/*.f32"):
-            if str(f) not in referenced:
+            if str(f.resolve()) not in referenced:
                 f.unlink(missing_ok=True)
                 removed_orphans += 1
         return {"doc_id": doc_id, "pairs": removed_pairs, "profiles": len(rows),
