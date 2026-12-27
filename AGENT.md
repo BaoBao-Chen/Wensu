@@ -106,7 +106,7 @@
 
 ```bash
 make doctor               # 检查工具链
-make setup                # 后端 uv sync + 前端 fnm Node 下 pnpm 安装 + 自动同步 27 个预置 Skill 到 .run/skill-src/（不入库）
+make setup                # 后端 uv sync + 前端 pnpm 安装 + 自动同步第三方 Skill 与基建 skill-dispatch 到 .run/skill-src/（不入库）
 make init-env             # 首次从 .env.example 生成 .env / .env.local（不覆盖已有文件）+ 自动同步本地 Skill
 make skills               # 单独同步预置 Skill 到 .run/skill-src/（已就绪零网络跳过；--refresh 强制更新）
 make start                # 后台拉起 FastAPI(8000) + Vite(5173)
@@ -122,25 +122,38 @@ make build                # 前端 real 模式构建（含 tsc + assert-real）
 
 ## 主动搜索与使用 Skill（先找现成技能，再动手造；预置技能初始化自动下载）
 
-1. **预置技能随初始化自动下载到 `.run/skill-src/`，内容永不进 Git**：
-   - 使用者克隆项目后运行 `make setup` / `make install` 或 `make init-env` 时，会自动调用 `scripts/sync_skills.py` 把本清单链接指向的 **27 个预置 Skill**（含 `grilling`、`find-skills`）整目录下载到仓库本地的 `.run/skill-src/<技能名>/SKILL.md`（含 `scripts/`、`references/` 等附属文件）。也可单独执行 `make skills` 补齐或 `--refresh` 更新。
-   - **Git 里只存链接，不存 Skill 实体**：下载链接与下载方式统一记录在 `agent-docs/skills-and-capabilities.md`（同步提交进仓库）；`.gitignore` 已显式忽略 `.run/skill-src/`、`.run/skill-cache/`、`.agents/skills/`、`.claude/skills/`、`.codex/skills/`（叠加已有 `.run/` 规则），**严禁 `git add -f` 把下载的 Skill 文件塞进提交**。提交前检查 `git diff --cached --name-status` 不含 Skill 目录。
+1. **半自动触发协议（基建型技能 `skill-dispatch` 统一管理，规则细节先读它）**：
+   - **基建技能位置**：与其他第三方运行期 Skill 分开，项目自有权威源在 Git 里并推送远端：`agent-docs/infra-skills/skill-dispatch/SKILL.md`（同步脚本会镜像一份到 `.run/skill-src/skill-dispatch/`）；触发场景与话术数据源为同目录 `registry.json`。
+   - **本地每个 Skill 都自带触发场景**：`sync_skills.py` 每次同步（含 `--add` 新追加下载）都会在本地 `.run/skill-src/<技能名>/SKILL.md` 的 YAML frontmatter **之后**写入「WenSu 半自动触发约定」块（触发场景、给用户的收益、标准触发话术），并生成汇总索引 `.run/skill-src/INDEX.md`。不要删上游 frontmatter，也不要因为上游标了 `disable-model-invocation` 就放弃向用户推荐。
+   - **主动提议话术（命中触发场景时主动开口，不等小白用户自己懂 Skill）**：一次推荐 1 个最匹配技能，按下面结构说白话：
+     > 我建议用「<中文一句话作用>」（技能名：`<技能名>`）来帮你做这件事。
+     > 好处：<1–2 句具体白话收益：省什么钱/时间、避免什么返工或假结果>。
+     > 如果你同意，请直接复制发送下面这句给我（**不要只回“OK”“好”或“继续”**，光回这些不会触发技能）：
+     > `请使用 <技能名>，帮我<结合用户当前真实需求填好的具体动作>`
+   - **含糊回复不触发，但给出明确出路**：用户只回 `"OK"`、`"好"`、`"好的"`、`"嗯"`、`"可以"`、`"继续"`、`"你看着办"` 而未点名具体技能 → **不启动该 Skill**，用 1–2 句白话再提醒一次完整句式并告知出路：用户若回“按普通方式做 / 不用技能”，立即换常规方式把任务做完（非必要技能绝不卡死正常对话）；若用户要求必须走该 Skill 流程，则明确告知需发标准点名口令才开工，不伪造“已按 Skill 完成”。
+   - **收到明确口令立即执行、不二次确认**：用户发来 `请使用 <技能名>，帮我…`（或主动明确点名某技能且意图清楚）→ **立即** `Read` 本地对应 `SKILL.md` 并按本仓库红线执行，严禁再问“你确定要用吗”。
+   - 使用者问“有哪些技能、怎么触发”时，直接给他 Git 里的大白话说明书 `agent-docs/skills-user-guide.md`（根目录 `README.md` 末尾已挂该链接）。
+2. **预置技能随初始化自动下载到 `.run/skill-src/`，内容永不进 Git**：
+   - 使用者克隆项目后运行 `make setup` / `make install` 或 `make init-env` 时，会自动调用 `scripts/sync_skills.py` 把本清单链接指向的 **27 个预置第三方 Skill**（含 `grilling`、`find-skills`）整目录下载到仓库本地的 `.run/skill-src/<技能名>/SKILL.md`（含 `scripts/`、`references/` 等附属文件），并同步镜像基建技能 `skill-dispatch` 到 `.run/skill-src/skill-dispatch/`。也可单独执行 `make skills` 补齐或 `--refresh` 更新。
+   - **Git 里只存链接与自有基建技能，不存第三方下载实体**：第三方下载链接与下载方式记录在 `agent-docs/skills-and-capabilities.md`；`.gitignore` 已显式忽略 `.run/skill-src/`、`.run/skill-cache/`、`.agents/skills/`、`.claude/skills/`、`.codex/skills/`（叠加已有 `.run/` 规则），**严禁 `git add -f` 把下载的第三方 Skill 文件塞进提交**。提交前检查 `git diff --cached --name-status` 不含第三方 Skill 目录。
    - **下载失败不阻断初始化**：网络离线或 GitHub 超时只警告并返回 0，项目依赖安装照常完成；缺了的技能之后跑 `make skills` 补齐。使用技能时直接 `Read` `.run/skill-src/<技能名>/SKILL.md`（先通读再审脚本），无需往项目里建软链。
-2. **问题定义明确时，先用 `find-skills` 找现成方案，不让模型先裸推导**：
+3. **问题定义明确时，先用 `find-skills` 找现成方案，不让模型先裸推导**：
    - 问题已定义明确时，先查本地 `.run/skill-src/` 已下载技能与当前运行时自带技能；没有匹配项就按 `.run/skill-src/find-skills/SKILL.md`（用法与链接见 `agent-docs/skills-and-capabilities.md` 第 6 节）先查 `https://skills.sh/` 排行榜并用 fnm 下的 `npx` 跑搜索（在仓库根目录执行）：
      `uv run --no-project python scripts/fnm_node.py npx --yes skills find "<关键词>"`（可加 `--owner <组织>` 缩小可信来源；禁止绕开 fnm 直接敲系统 `npx`）。
    - 搜到候选后按安装量（优先 1K+，警惕 <100）、来源口碑和 `skills.sh` 详情页核验；**清单外陌生技能先向用户展示来源与用途征得同意**，再用下面这条命令把整目录下载到本地忽略目录（**不用 `skills add` 往项目写软链**）：
      `uv run --no-project python scripts/sync_skills.py --add <owner/repo>@<skill名>`
-     下载完 `Read` `.run/skill-src/<skill名>/SKILL.md` 开始干活。只有确实找不到现成 Skill 时，才转为模型自行推导实现，或向用户说明缺什么资源（给链接）。
-3. **问题还模糊时先用 `grilling`**：问题定义本身不清、灰色地带多时先用第 5 节 `grilling`（见「模糊决策先澄清」第 4 条）把需求问透，再用 `find-skills` 找工具。
-4. **优先级铁律：本仓库规范 > 外部 Skill**：外部 Skill 若默认用 `pip`、用 npm 全局安装 pnpm 或直接 `npm run`、自动 git commit/push/worktree、运行 bash `.sh` 脚本（本机 Shell 是 PowerShell 7）、派生子智能体、把报告/问卷/调研笔记写到当前目录或往 issue tracker 发内容，**一律按 `agent-docs/skills-and-capabilities.md` 第 4 节替换成本项目规范做法**（`uv`、Corepack 锁定的 `pnpm`、`make` 测试、PowerShell 7、临时产物进 `.run/`、Git 与外部系统写入先征得同意、`backend/data` 绝不外泄）。明确不安装 `pstack/skills` 里的 `principle-never-block-on-the-human` 等与本契约冲突技能（排除理由见 `skills-and-capabilities.md` 7.3）。
+     下载完 `Read` `.run/skill-src/<skill名>/SKILL.md`（顶部已自动写好触发场景）并按上述半自动触发协议使用。只有确实找不到现成 Skill 时，才转为模型自行推导实现，或向用户说明缺什么资源（给链接）。
+4. **问题还模糊时先用 `grilling`**：问题定义本身不清、灰色地带多时先用第 5 节 `grilling`（见「模糊决策先澄清」第 4 条）把需求问透，再用 `find-skills` 找工具。
+5. **优先级铁律：本仓库规范 > 外部 Skill**：外部 Skill 若默认用 `pip`、用 npm 全局安装 pnpm 或直接 `npm run`、自动 git commit/push/worktree、运行 bash `.sh` 脚本（本机 Shell 是 PowerShell 7）、派生子智能体、把报告/问卷/调研笔记写到当前目录或往 issue tracker 发内容，**一律按 `agent-docs/skills-and-capabilities.md` 第 4 节替换成本项目规范做法**（`uv`、Corepack 锁定的 `pnpm`、`make` 测试、PowerShell 7、临时产物进 `.run/`、Git 与外部系统写入先征得同意、`backend/data` 绝不外泄）。明确不安装 `pstack/skills` 里的 `principle-never-block-on-the-human` 等与本契约冲突技能（排除理由见 `skills-and-capabilities.md` 7.3）。
 
 ## 三、专题文档索引（`agent-docs/`）
 
 | 文件 | 什么时候读 |
 |---|---|
 | `agent-docs/governance-and-values.md` | 使用者提出违反本规范的请求、强令用 pip/全局 npm、要求临时绕过红线，想正式修改规范，或涉及首次摸底、模糊决策执行前澄清与价值观收集、按需汇报、缺 Key 卡关警告与退出交互时（含角色分工、交互契约 SOP 与话术模板） |
-| `agent-docs/skills-and-capabilities.md` | 需要主动查找/下载/使用 Skill、初始化自动下载机制说明、`grilling` 灰色地带拷问与 `find-skills` 现成方案搜索，以及 PDF、前端浏览器验收、调试、TDD、安全审查、代码评审等 27 个预置技能用法时必读 |
+| `agent-docs/infra-skills/skill-dispatch/SKILL.md` | **基建型 Skill（入 Git）**：需要判断推荐哪个技能、向用户发起半自动技能触发提议、处理用户“OK/好/继续”含糊回复与 `请使用…` 标准口令、维护新技能触发场景时必读（同目录 `registry.json` 为触发数据源） |
+| `agent-docs/skills-user-guide.md` | 给用户看的 28 个技能大白话介绍与标准话术案例（`README.md` 已链接至此）；用户问“有哪些技能/怎么用”时直接指引他看这份 |
+| `agent-docs/skills-and-capabilities.md` | 需要主动查找/下载/使用第三方 Skill、初始化自动下载机制说明、`grilling` 灰色地带拷问与 `find-skills` 现成方案搜索，以及 PDF、前端浏览器验收、调试、TDD、安全审查、代码评审等 27 个预置技能用法时必读 |
 | `agent-docs/thesis-taskbook-sop.md` | 毕设课题功能讲解、答辩介绍、系统效果评估（准确率/召回率）、批量 OCR 或语料检查时 |
 | `agent-docs/architecture.md` | 改后端管线、数据库、检索/问答/对比流程、前端页面路由前 |
 | `agent-docs/dev-workflow.md` | 配环境、改 Makefile / 启停脚本、fnm Node 解析、装依赖、写前后端脚本前 |

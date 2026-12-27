@@ -2,9 +2,10 @@
 
 本文件规定四件事：
 1. **`grilling` 与 `find-skills` 是核心思维工具**：灰色地带多时先用 `grilling` 把用户真正想要的挖出来；问题定义明确后先用 `find-skills` 找现成解决方案，**不让模型一上来只靠自己推导**。
-2. **预置技能随初始化自动下载到本机仓库目录下的 `.run/skill-src/`**：用户克隆项目后执行 `make setup`（或 `make install` / `make init-env`）即自动完成下载，无需用户手工一个个下。
-3. **下载内容永不进 Git，链接才进文档**：所有 Skill 实体文件只保存在本机已被 `.gitignore` 忽略的 `.run/skill-src/`（及缓存 `.run/skill-cache/`）里；Git 里只保存本文件和 `AGENT.md` 中的链接与下载方式。
-4. **外部 Skill 的方法论可用，但本仓库工程红线最大**：外部 Skill 里的 `pip`、`npm` 全局装包、自动 Git 提交/推送、写 issue tracker、写仓库未跟踪目录等默认做法，一律按第 4 节替换成 WenSu 规范。
+2. **预置技能随初始化自动下载到本机仓库目录下的 `.run/skill-src/`**：用户克隆项目后执行 `make setup`（或 `make install` / `make init-env`）即自动完成 27 个第三方技能的下载，同时镜像项目自有的**基建型技能 `skill-dispatch`** 到 `.run/skill-src/skill-dispatch/`（本地共 28 个技能目录），无需用户手工一个个下。
+3. **第三方下载内容永不进 Git，链接与基建源才进文档**：所有第三方 Skill 实体文件只保存在本机已被 `.gitignore` 忽略的 `.run/skill-src/`（及缓存 `.run/skill-cache/`）里；Git 里保存本文件、`AGENT.md` 中的链接与下载方式，以及项目自有的基建技能 `agent-docs/infra-skills/skill-dispatch/`。面向人类使用者的大白话说明书在 `agent-docs/skills-user-guide.md`（`README.md` 已挂链接）。
+4. **所有本地 Skill 都带“半自动触发场景”，由 `skill-dispatch` 协议统一调度**：`scripts/sync_skills.py` 每次运行（包括 `--add` 追加新技能时）都会在本地每个 `SKILL.md` 的 frontmatter 之后自动写入「WenSu 半自动触发约定」块（触发场景、收益、标准话术），并生成 `.run/skill-src/INDEX.md`。**命中触发场景时 Agent 主动向用户提议并说明收益；用户发 `请使用 <技能名>，帮我…` 才正式触发，只回“OK/好/继续”不触发**（完整协议见 `agent-docs/infra-skills/skill-dispatch/SKILL.md`）。
+5. **外部 Skill 的方法论可用，但本仓库工程红线最大**：外部 Skill 里的 `pip`、`npm` 全局装包、自动 Git 提交/推送、写 issue tracker、写仓库未跟踪目录等默认做法，一律按第 4 节替换成 WenSu 规范。
 
 > 下文列出的全部 GitHub 目录页与 `raw.githubusercontent.com` 直链，均已逐个实测返回 **HTTP 200**；`scripts/sync_skills.py` 与本文命令均已在 Windows PowerShell 7 + `uv` + `fnm` 环境实测通过。
 

@@ -1,0 +1,424 @@
+{
+  "version": 1,
+  "protocol": "请使用 <技能名>，帮我<具体事情>",
+  "skills": [
+    {
+      "name": "skill-dispatch",
+      "kind": "infra",
+      "short": "项目的“技能调度总管家”，帮你判断现在该用哪个技能，并管好用技能的标准口令。",
+      "scenarios": "用户不知道该用哪个技能、不确定当前需求有没有现成技能可用、想查看项目里有哪些技能及怎么触发，或需要 Agent 匹配技能触发场景并发出使用请求时。",
+      "keywords": [
+        "技能调度",
+        "有哪些技能",
+        "怎么触发",
+        "推荐技能",
+        "技能管家",
+        "skill-dispatch"
+      ],
+      "benefit": "不用你自己背英文技能名，它会帮你挑合适的技能、讲清好处，并给你一句复制就能发的话。",
+      "prompt_example": "请使用 skill-dispatch，帮我看看“我想让论文问答更准”这件事适合用哪个技能"
+    },
+    {
+      "name": "grilling",
+      "kind": "third-party",
+      "short": "“需求拷问官”，通过一轮轮带推荐答案的提问，把你没想清楚的模糊想法问透彻。",
+      "scenarios": "用户提出的需求、方案或决策表述模糊、包含使用者未意识到的灰色地带、子决策互相依赖，或用户明确要求“拷问我/帮我理清需求/挑想法毛病”时；必须在动手执行前触发。",
+      "keywords": [
+        "需求模糊",
+        "灰色地带",
+        "帮我理清",
+        "拷问我",
+        "grill",
+        "grilling",
+        "挑毛病"
+      ],
+      "benefit": "避免智能体理解歪了直接写代码导致返工或花冤枉钱；每题都附推荐答案，你好点选、好回答。",
+      "prompt_example": "请使用 grilling，帮我把“优化一下检索效果”这个想法里的模糊需求问清楚"
+    },
+    {
+      "name": "find-skills",
+      "kind": "third-party",
+      "short": "“技能搜索器”，问题明确后帮你去技能社区找别人做好的成熟工具，不让模型自己硬猜。",
+      "scenarios": "问题定义已经明确，需要找特定能力的现成 Skill（本地已下载技能库里没有匹配的），或用户明确要求“帮我找个 Skill / 有没有现成 Skill / 下载某类技能”时；琐碎常识问答不用。",
+      "keywords": [
+        "找技能",
+        "搜索技能",
+        "有没有skill",
+        "找现成的",
+        "find-skills",
+        "下载技能"
+      ],
+      "benefit": "优先复用别人验证过成千上万次的方案，比自己从零推导更稳；找到的新技能只存本机隐藏目录，不弄脏 Git 仓库。",
+      "prompt_example": "请使用 find-skills，帮我寻找与“PDF 表格提取”问题相关的 Skill"
+    },
+    {
+      "name": "pdf",
+      "kind": "third-party",
+      "short": "PDF 处理能手，专门提取 PDF 里的文字、表格和图片，也能合并、拆分或制作 PDF。",
+      "scenarios": "用户要求读取或提取论文/资料 PDF 的文字与表格、核对 PDF 版面、合并/拆分 PDF、把内容整理生成 PDF 文件时。",
+      "keywords": [
+        "pdf",
+        "提取表格",
+        "论文PDF",
+        "PDF合并",
+        "PDF拆分"
+      ],
+      "benefit": "自带现成的 PDF 脚本和参考手册，表格提取更准、少漏字错行；只在本机处理，不把论文传去陌生网站。",
+      "prompt_example": "请使用 pdf，帮我提取本地论文 PDF 第 3 章的实验结果表格"
+    },
+    {
+      "name": "webapp-testing",
+      "kind": "third-party",
+      "short": "网页实机验收员，像真人一样打开浏览器点页面、截图留证并抓取报错。",
+      "scenarios": "改完前端页面或交互后要真实验收（例如检查对比页是否只显示对比结论、问答流程通不通、复现 UI 交互 bug），或用户要求“用浏览器打开试试/截图给我看/抓控制台报错”时。",
+      "keywords": [
+        "网页测试",
+        "浏览器验收",
+        "截图",
+        "playwright",
+        "页面报错",
+        "点页面"
+      ],
+      "benefit": "不靠嘴上说“应该没问题”，直接给你真实浏览器截图和运行日志，对不对一眼能看。",
+      "prompt_example": "请使用 webapp-testing，帮我打开本地 5173 页面验证对比结果页只显示对比结论并截图"
+    },
+    {
+      "name": "frontend-design",
+      "kind": "third-party",
+      "short": "界面审美顾问，让页面的排版、字体和层次感更好看、不像模板套壳。",
+      "scenarios": "新建页面、调整页面视觉布局与字体配色、改善卡片留白层级，或用户说“界面太丑/太素/帮我美化一下”时（不推翻项目既有纸感风格与对比页契约）。",
+      "keywords": [
+        "界面美化",
+        "太丑了",
+        "UI设计",
+        "排版",
+        "配色",
+        "前端设计"
+      ],
+      "benefit": "在保持系统学术风格不变的前提下提升界面质感，做毕设演示和答辩展示更拿得出手。",
+      "prompt_example": "请使用 frontend-design，帮我把论文列表页的卡片排版和字体层级改得更精致"
+    },
+    {
+      "name": "skill-creator",
+      "kind": "third-party",
+      "short": "技能制造机，把你重复交代智能体做的事打包成以后能复用的新技能。",
+      "scenarios": "某类重复流程想沉淀为独立 Skill、需要修改现有 Skill 的描述与触发准确率，或要评测某个 Skill 效果时。",
+      "keywords": [
+        "创建技能",
+        "做一个skill",
+        "新建技能",
+        "skill-creator",
+        "优化技能描述"
+      ],
+      "benefit": "把一次性的提示词经验变成长期可复用的工具，以后少敲一大段话也不容易跑偏。",
+      "prompt_example": "请使用 skill-creator，帮我把“检查毕设文档格式要求”的流程做成一个新技能"
+    },
+    {
+      "name": "systematic-debugging",
+      "kind": "third-party",
+      "short": "系统排障医生，不瞎猜病因，先找到最根本出错的那一环再修。",
+      "scenarios": "遇到 bug、测试失败、接口报错（4xx/5xx）、检索结果不对，或同一个问题改了几次都没修好需要深挖根因时。",
+      "keywords": [
+        "出bug了",
+        "报错了",
+        "测试挂了",
+        "排查问题",
+        "修不好",
+        "根因"
+      ],
+      "benefit": "避免“头疼医头”反复盲改浪费时间与 API 费用，顺着根因一次修到位。",
+      "prompt_example": "请使用 systematic-debugging，帮我排查上传论文后向量检索结果为空的原因"
+    },
+    {
+      "name": "test-driven-development",
+      "kind": "third-party",
+      "short": "测试先行教练，先写一个会失败的测试，再写代码让它通过。",
+      "scenarios": "准备实现新功能或修复非平凡 bug 前采用测试驱动方式，或用户明确要求“先写测试 / TDD / 补回归测试”时。",
+      "keywords": [
+        "测试驱动",
+        "tdd",
+        "先写测试",
+        "红绿重构",
+        "补测试"
+      ],
+      "benefit": "先把“怎样算做对”用测试定死，写出的功能少漏边界情况，以后改代码也有安全网。",
+      "prompt_example": "请使用 test-driven-development，帮我给引用溯源接口做测试驱动开发"
+    },
+    {
+      "name": "verification-before-completion",
+      "kind": "third-party",
+      "short": "完工打假员，在宣布“做完了”之前强制重新跑一遍验证命令看真实输出。",
+      "scenarios": "Agent 准备向用户汇报功能已完成、bug 已修复或测试已通过之前的自检，或用户要求“别光说好了，重新验证给我看”时。",
+      "keywords": [
+        "确认修好了吗",
+        "再验证一遍",
+        "完工检查",
+        "别假完工",
+        "真的测过吗"
+      ],
+      "benefit": "防止“嘴上说好了、一跑就报错”的假完工，给你的每个结论都有真实运行输出撑腰。",
+      "prompt_example": "请使用 verification-before-completion，帮我把刚才改的登录上传流程重新实测一遍再下结论"
+    },
+    {
+      "name": "security-best-practices",
+      "kind": "third-party",
+      "short": "安全体检员，专门检查 FastAPI 后端和 React 前端有没有安全漏洞与密钥泄露风险。",
+      "scenarios": "用户明确要求做安全审查、安全检查报告或安全编码建议时（尊重原技能设定，不随便对普通代码强行加戏）。",
+      "keywords": [
+        "安全审查",
+        "安全体检",
+        "漏洞检查",
+        "安全检查报告",
+        "渗透自查"
+      ],
+      "benefit": "自带本项目正在用的 FastAPI 和 React 专属安全清单，逐项排查接口越权、上传漏洞和 Key 泄露。",
+      "prompt_example": "请使用 security-best-practices，帮我审查一遍后端文件上传接口的安全性"
+    },
+    {
+      "name": "skill-installer",
+      "kind": "third-party",
+      "short": "技能搬运工，负责按 GitHub 仓库路径批量查看和安装外部技能包。",
+      "scenarios": "用户要求一次性安装某个仓库里的一组技能，或明确指定要使用该技能自带的安装脚本流程时（单个追加技能默认优先用项目的 `--add` 命令）。",
+      "keywords": [
+        "批量安装技能",
+        "skill-installer",
+        "安装仓库技能"
+      ],
+      "benefit": "一次处理一组技能文件的获取与归位，省去手工逐个建目录搬文件。",
+      "prompt_example": "请使用 skill-installer，帮我看看某个 GitHub 技能仓库里有哪些值得批量安装的技能"
+    },
+    {
+      "name": "code-review",
+      "kind": "third-party",
+      "short": "代码双轴评审员，一边查合不合项目规矩，一边查有没有按原始需求做。",
+      "scenarios": "完成一大块功能改动或收官前做代码审查、检查某次提交/分支的改动是否跑偏、漏需求或违反 AGENT.md 红线时。",
+      "keywords": [
+        "代码评审",
+        "review代码",
+        "审查改动",
+        "看看代码有没有问题"
+      ],
+      "benefit": "把规范红线和原始需求分开各查一遍，提前揪出隐藏问题，不用你自己逐行读代码。",
+      "prompt_example": "请使用 code-review，帮我审查这批未提交的改动是否符合项目规范和刚才的需求"
+    },
+    {
+      "name": "codebase-design",
+      "kind": "third-party",
+      "short": "模块设计建筑师，帮你把系统模块的接口和职责切得清楚、好维护。",
+      "scenarios": "设计或重构后端解析、检索、问答模块的接口，讨论模块边界怎么划、代码该放哪层、怎么提升可测试性时。",
+      "keywords": [
+        "模块设计",
+        "接口设计",
+        "重构架构",
+        "划分边界",
+        "深模块"
+      ],
+      "benefit": "模块接口干净，后面加新功能不容易牵一发动全身，论文里的系统架构图也更好画。",
+      "prompt_example": "请使用 codebase-design，帮我设计一个职责清晰的混合检索模块接口"
+    },
+    {
+      "name": "diagnosing-bugs",
+      "kind": "third-party",
+      "short": "疑难杂症侦探，专门处理难复现的 bug 和越跑越慢的性能退化。",
+      "scenarios": "用户反馈某功能坏了、偶发报错、响应越来越慢或性能不如以前，需要建立稳定复现与逐步缩小范围的诊断闭环时。",
+      "keywords": [
+        "偶发bug",
+        "越跑越慢",
+        "性能变慢",
+        "复现问题",
+        "难查的bug"
+      ],
+      "benefit": "先把问题稳定复现出来再缩小范围，不靠蒙猜，减少反复试错消耗。",
+      "prompt_example": "请使用 diagnosing-bugs，帮我定位长论文解析耗时越来越严重的瓶颈在哪"
+    },
+    {
+      "name": "research",
+      "kind": "third-party",
+      "short": "资料调查员，查官方一手文档和可靠来源，给你的结论附上出处链接。",
+      "scenarios": "需要调研第三方 API 用法与限制（如 DeepSeek、硅基流动、PaddleOCR、千问）、某模型/框架最新参数能力，或核实官方文档事实时。",
+      "keywords": [
+        "调研一下",
+        "查官方文档",
+        "查最新参数",
+        "API怎么收费",
+        "技术调研"
+      ],
+      "benefit": "结论基于最新官方一手资料而非模型记忆里的旧参数，少踩接口改版和限流坑。",
+      "prompt_example": "请使用 research，帮我调研 PaddleOCR-VL 当前接口调用方式与限额"
+    },
+    {
+      "name": "to-questionnaire",
+      "kind": "third-party",
+      "short": "问卷设计师，把你自己答不上来的问题整理成一份能直接发给老师或专家填的问卷。",
+      "scenarios": "需要向导师、评审老师、领域专家或外部合作方异步请教/收集决策信息，而你自己不知道该问什么、怎么组织问题时。",
+      "keywords": [
+        "做问卷",
+        "问导师",
+        "发问题清单",
+        "收集意见",
+        "请教专家"
+      ],
+      "benefit": "一次把最关键的信息要到手，问题按重要度排好序，对方好回答，你不用来回追问。",
+      "prompt_example": "请使用 to-questionnaire，帮我做一份发给导师确认论文实验对比口径的问卷"
+    },
+    {
+      "name": "writing-for-agents",
+      "kind": "third-party",
+      "short": "AI 说明书编辑，专门把写给智能体看的规则、文档和触发指针写清楚。",
+      "scenarios": "编写或修改 `AGENT.md`、`agent-docs/` 或各类 Skill 的触发描述与指针，担心规则写得太散、智能体该读时不读时。",
+      "keywords": [
+        "改AGENT.md",
+        "写agent文档",
+        "优化规则写法",
+        "修改指针"
+      ],
+      "benefit": "让后续接手的智能体更容易读懂规则、在对的时机读对文档，不增加多余废话。",
+      "prompt_example": "请使用 writing-for-agents，帮我检查这段项目规则有没有歧义、触发指针清不清楚"
+    },
+    {
+      "name": "how",
+      "kind": "third-party",
+      "short": "代码讲解员，把系统某个功能是怎么一步步跑起来的讲明白，并给出具体代码位置。",
+      "scenarios": "用户围绕毕设课题或系统问“这个功能怎么实现的”“处理流程是什么”“代码在哪个文件哪一层”“改这块该去哪改”时。",
+      "keywords": [
+        "怎么实现的",
+        "讲讲原理",
+        "代码在哪",
+        "带我读代码",
+        "哪个文件"
+      ],
+      "benefit": "用大白话加具体代码文件位置讲清链路，你准备答辩或写论文章节时有真凭实据。",
+      "prompt_example": "请使用 how，帮我讲讲系统从上传论文到生成带引用回答的完整实现流程"
+    },
+    {
+      "name": "why",
+      "kind": "third-party",
+      "short": "决策溯源员，帮你查清当初为什么这么选、阈值怎么定的、有没有历史教训。",
+      "scenarios": "用户问“为什么用混合检索/为什么对比页只留结论/为什么选这个指标或参数”，或想知道某个设计背后的理由与取舍时。",
+      "keywords": [
+        "为什么这么选",
+        "设计理由",
+        "为什么用这个方法",
+        "当初怎么想的"
+      ],
+      "benefit": "把有记录的设计依据和事后推测区分开，写论文“方案选型理由”时有据可依。",
+      "prompt_example": "请使用 why，帮我梳理为什么系统要同时做向量检索和关键词检索"
+    },
+    {
+      "name": "blast-radius",
+      "kind": "third-party",
+      "short": "拆弹专家，改代码前先查清这一改会不会连累别处，并用实际运行证明安全。",
+      "scenarios": "修改公共函数、数据库表结构、核心检索参数或提交较大改动前，用户担心“这么改会不会弄坏别的地方”时。",
+      "keywords": [
+        "会不会影响别处",
+        "改动风险",
+        "爆炸半径",
+        "改A坏B",
+        "回归影响"
+      ],
+      "benefit": "提前找出隐藏连锁反应，并用真实测试或脚本运行验证安全性，而不是只靠嘴分析。",
+      "prompt_example": "请使用 blast-radius，帮我评估把文档切块大小调大后会影响哪些问答功能"
+    },
+    {
+      "name": "principle-explain-the-number",
+      "kind": "third-party",
+      "short": "指标验算师，在相信或汇报一个评测分数之前，先查它是不是测错了。",
+      "scenarios": "跑完系统效果评估（准确率、召回率、忠实度、延迟等）准备把数字写进论文，或指标突然异常暴涨暴跌、漂亮得不像话时。",
+      "keywords": [
+        "指标靠谱吗",
+        "准确率提升",
+        "测错了吗",
+        "评测数字",
+        "验证指标"
+      ],
+      "benefit": "揪出缓存命中、数据泄漏、口径不一致等“假好看”，防止把错误指标写进毕业论文被答辩老师问倒。",
+      "prompt_example": "请使用 principle-explain-the-number，帮我核实这次准确率提升的数字是不是真实可信"
+    },
+    {
+      "name": "typescript-best-practices",
+      "kind": "third-party",
+      "short": "前端类型管家，帮你把 React/TypeScript 代码写得更严谨、少出低级类型 bug。",
+      "scenarios": "在前端 `frontend/` 目录编写或修改 `.ts`、`.tsx` 组件、状态类型或接口返回数据结构时。",
+      "keywords": [
+        "ts类型",
+        "tsx写法",
+        "类型报错",
+        "前端类型",
+        "typescript"
+      ],
+      "benefit": "把很多问题在编译阶段就拦下来，页面跑起来后“取不到属性白屏”的毛病更少。",
+      "prompt_example": "请使用 typescript-best-practices，帮我检查聊天消息列表组件的类型写法是否稳妥"
+    },
+    {
+      "name": "principle-type-system-discipline",
+      "kind": "third-party",
+      "short": "类型规则守门员，让“不可能同时成立的数据状态”在代码里根本写不出来。",
+      "scenarios": "设计前端消息/任务状态结构、接口返回类型或状态机分支时（也是 `typescript-best-practices` 的核心配套技能）。",
+      "keywords": [
+        "类型建模",
+        "状态类型",
+        "判别联合",
+        "消除非法状态"
+      ],
+      "benefit": "从结构上消除漏判分支引起的页面白屏，别人读你的类型就能看懂所有合法状态。",
+      "prompt_example": "请使用 principle-type-system-discipline，帮我重新设计回答生成中/失败/完成的状态类型"
+    },
+    {
+      "name": "principle-boundary-discipline",
+      "kind": "third-party",
+      "short": "边界安检员，在系统和外部打交道的地方把好数据关，让内部业务逻辑保持干净。",
+      "scenarios": "编写 FastAPI 接口入参校验、环境变量配置读取、外部大模型/OCR 返回 JSON 解析，或前端接口响应解析时。",
+      "keywords": [
+        "参数校验",
+        "边界检查",
+        "外部接口解析",
+        "env读取",
+        "数据验证"
+      ],
+      "benefit": "外部脏数据在进门时就被拦住，内部代码不用到处写重复防御判断，排错更容易。",
+      "prompt_example": "请使用 principle-boundary-discipline，帮我检查大模型返回 JSON 的解析边界校验是否可靠"
+    },
+    {
+      "name": "principle-subtract-before-you-add",
+      "kind": "third-party",
+      "short": "断舍离教练，加新功能前先把没用的旧代码、冗余逻辑和假实现清掉。",
+      "scenarios": "重构模块、准备加新功能但代码里还堆着废弃分支/旧函数/stub 占位，或想给项目做减法降复杂度时。",
+      "keywords": [
+        "清理死代码",
+        "做减法",
+        "删旧代码",
+        "重构简化"
+      ],
+      "benefit": "代码更少更干净，后续智能体也不会误抄旧假实现，维护负担小。",
+      "prompt_example": "请使用 principle-subtract-before-you-add，帮我清理检索模块里已经废弃的旧函数"
+    },
+    {
+      "name": "principle-make-operations-idempotent",
+      "kind": "third-party",
+      "short": "防重放设计师，保证脚本跑一半断了再重跑也不会重复入库、重复建索引或重复扣费。",
+      "scenarios": "设计初始化脚本、批量 OCR、批量向量入库、自动重试任务或后台生命周期命令时。",
+      "keywords": [
+        "幂等",
+        "断点重跑",
+        "重复入库",
+        "重试安全"
+      ],
+      "benefit": "断网或程序崩溃后放心重跑，不会把数据库塞进两份相同向量，也不会多花一遍 API 费用。",
+      "prompt_example": "请使用 principle-make-operations-idempotent，帮我检查批量向量化脚本中断重跑会不会重复写库"
+    },
+    {
+      "name": "correct",
+      "kind": "third-party",
+      "short": "规矩固化师，把你反复纠正智能体的错误变成类型报错、lint 或自动测试，让它再也没法犯。",
+      "scenarios": "同一类错误智能体犯了两次及以上（比如反复想往对比页塞表格、反复用错命令），需要根治而不是再叮嘱一遍时。",
+      "keywords": [
+        "老犯同一个错",
+        "根治错误",
+        "固化规矩",
+        "反复纠正"
+      ],
+      "benefit": "不再只靠口头提醒，用自动检查把错路堵死，下次换个新对话也不会再犯。",
+      "prompt_example": "请使用 correct，帮我把“对比页绝不能出现维度对齐表”这条规矩做成自动测试检查"
+    }
+  ]
+}

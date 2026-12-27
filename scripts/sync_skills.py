@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,13 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / ".run" / "skill-src"
 CACHE_DIR = ROOT / ".run" / "skill-cache"
+INFRA_DIR = ROOT / "agent-docs" / "infra-skills" / "skill-dispatch"
+FM_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|$)", re.DOTALL)
+TRIGGER_BLOCK_RE = re.compile(
+    r"\s*<!-- wensu-trigger:start -->.*?<!-- wensu-trigger:end -->\s*", re.DOTALL
+)
+TRIGGER_START = "<!-- wensu-trigger:start -->"
+TRIGGER_END = "<!-- wensu-trigger:end -->"
 
 # (缓存键, git 仓库 URL, [(本地技能目录名, 仓库内技能子目录), ...])
 REPO_MANIFEST: list[tuple[str, str, list[tuple[str, str]]]] = [
@@ -147,6 +156,142 @@ def _materialize_skill(cache: pathlib.Path, subdir: str, local_name: str) -> pat
     return dst
 
 
+def _load_registry() -> dict[str, dict]:
+    path = INFRA_DIR / "registry.json"
+    if not path.is_file():
+        print(f"[skills-sync] 警告：未找到 {path}，触发场景将退回自动提取 description", file=sys.stderr)
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        items = data.get("skills", [])
+        return {str(it["name"]): it for it in items if isinstance(it, dict) and it.get("name")}
+    except (json.JSONDecodeError, KeyError, TypeError) as e:
+        print(f"[skills-sync] 警告：registry.json 解析失败（{e}），触发场景退回自动提取", file=sys.stderr)
+        return {}
+
+
+def _extract_frontmatter(text: str) -> tuple[str, bool]:
+    m = FM_RE.match(text)
+    if not m:
+        return "", False
+    lines = m.group(0).splitlines()[1:-1]
+    manual = any(ln.strip() == "disable-model-invocation: true" for ln in lines)
+    desc = ""
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        if ln.startswith("description:"):
+            val = ln.split(":", 1)[1].strip()
+            if val in (">", ">-", "|", "|-"):
+                parts: list[str] = []
+                j = i + 1
+                while j < len(lines) and (lines[j].startswith(" ") or not lines[j].strip()):
+                    if lines[j].strip():
+                        parts.append(lines[j].strip())
+                    j += 1
+                val = " ".join(parts)
+            else:
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+            desc = val
+            break
+        i += 1
+    return desc.strip(), manual
+
+
+def _fallback_info(name: str, desc: str) -> dict:
+    d = desc or f"提供 {name} 能力的外部扩展技能"
+    return {
+        "name": name,
+        "short": (d[:100] + "…") if len(d) > 100 else d,
+        "scenarios": f"用户需求与以下技能描述匹配时：`{d}`（该技能由 --add 按需追加，尚未人工编写中文场景条目）",
+        "benefit": "借用该外部技能已有的专门流程处理对应问题；启用前由 Agent 结合本仓库工程红线做安全与兼容性适配。",
+        "prompt_example": f"请使用 {name}，帮我处理当前需要这项能力的具体任务（把这句换成你的具体需求）",
+    }
+
+
+def _make_trigger_block(info: dict, manual: bool) -> str:
+    name = info["name"]
+    extra = "本技能上游标记了手动触发（disable-model-invocation: true），更不能替用户自动放行，必须等用户点名口令。" if manual else ""
+    return (
+        f"{TRIGGER_START}\n"
+        f"> **[WenSu 半自动触发约定 · 本地自动生成，非上游原文]**\n"
+        f"> - **触发场景**：{info['scenarios']}\n"
+        f"> - **给用户带来的收益**：{info['benefit']}\n"
+        f"> - **标准触发话术示例**：`{info['prompt_example']}`（通用格式：`请使用 {name}，帮我<具体事情>`）\n"
+        f"> - **半自动触发纪律**：对话中命中上述场景时，Agent 主动向用户说明本技能用途与上述收益，并给出填好具体内容的标准话术；"
+        f"若用户同意，提醒用户发送 `请使用 {name}，帮我…` 这句明确口令，**不要把“OK”“好”“嗯”“继续”等含糊回复当作触发**（含糊回复不启动本 Skill；"
+        f"若本技能只是可选增强，给用户“按普通方式做”的出口，不锁死正常对话）。一旦收到明确点名 `请使用 {name}` 的口令，立即读取并执行本 Skill，不再二次追问。{extra}\n"
+        f"{TRIGGER_END}"
+    )
+
+
+def _upsert_trigger_block(md_path: pathlib.Path, info: dict) -> None:
+    text = md_path.read_text(encoding="utf-8")
+    desc, manual = _extract_frontmatter(text)
+    cleaned = TRIGGER_BLOCK_RE.sub("\n\n", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip("\n")
+    block = _make_trigger_block(info, manual)
+    m = FM_RE.match(cleaned + "\n")
+    if m:
+        head = cleaned[: m.end()].rstrip("\n")
+        body = cleaned[m.end():].lstrip("\n")
+        new_text = f"{head}\n\n{block}\n\n{body}\n" if body else f"{head}\n\n{block}\n"
+    else:
+        new_text = f"{block}\n\n{cleaned}\n"
+    md_path.write_text(new_text, encoding="utf-8", newline="\n")
+
+
+def _rebuild_local_triggers() -> tuple[int, list[str]]:
+    """镜像基建技能 skill-dispatch 到本地，为所有本地技能写入触发块并生成 INDEX.md（纯本地、零网络）。"""
+    SRC_DIR.mkdir(parents=True, exist_ok=True)
+    infra_dst = SRC_DIR / "skill-dispatch"
+    if INFRA_DIR.is_dir():
+        _safe_rmtree(infra_dst, SRC_DIR)
+        shutil.copytree(INFRA_DIR, infra_dst, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+
+    registry = _load_registry()
+    rows: list[tuple[str, dict, bool]] = []
+    unregistered: list[str] = []
+    for d in sorted(SRC_DIR.iterdir(), key=lambda p: p.name):
+        if not d.is_dir():
+            continue
+        md = d / "SKILL.md"
+        if not md.is_file():
+            continue
+        info = registry.get(d.name)
+        is_reg = info is not None
+        if not is_reg:
+            desc, _ = _extract_frontmatter(md.read_text(encoding="utf-8"))
+            info = _fallback_info(d.name, desc)
+            unregistered.append(d.name)
+        # 确保 info 含 name（防止 registry 条目缺字段）
+        info = {**info, "name": info.get("name") or d.name}
+        try:
+            _upsert_trigger_block(md, info)
+        except OSError as e:
+            print(f"[skills-sync] 警告：写入触发约定失败 {md}：{e}", file=sys.stderr)
+        rows.append((d.name, info, is_reg))
+
+    lines = [
+        "# 本地 Skill 半自动触发速查表（本地自动生成，不入 Git）",
+        "",
+        "> 本文件由 `scripts/sync_skills.py` 生成，供当前对话的 Agent 查触发场景与标准话术。",
+        "> 给用户看的大白话完整说明书在 Git 跟踪的 `agent-docs/skills-user-guide.md`；基建调度规则见 `agent-docs/infra-skills/skill-dispatch/SKILL.md`。",
+        "> 规则：命中触发场景时主动向用户推荐并说明收益，用户发送 `请使用 <技能名>，帮我…` 才正式触发；只回“OK/好/继续”不触发。",
+        "",
+        "| 技能名 | 触发场景 | 给用户的收益 | 标准话术案例 |",
+        "|---|---|---|---|",
+    ]
+    for name, info, _ in rows:
+        sc = str(info["scenarios"]).replace("|", "\\|").replace("\n", " ")
+        bf = str(info["benefit"]).replace("|", "\\|").replace("\n", " ")
+        ex = str(info["prompt_example"]).replace("|", "\\|").replace("\n", " ")
+        lines.append(f"| `{name}` | {sc} | {bf} | `{ex}` |")
+    (SRC_DIR / "INDEX.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return len(rows), unregistered
+
+
 def _sync_manifest(refresh: bool, strict: bool) -> int:
     SRC_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -174,6 +319,10 @@ def _sync_manifest(refresh: bool, strict: bool) -> int:
                 fail_count += 1
                 print(f"[skills-sync] 警告：技能 {name} 同步失败：{e}", file=sys.stderr)
         print(f"[skills-sync] 已同步仓库 {cache_key} -> {SRC_DIR}")
+    trig_total, unreg = _rebuild_local_triggers()
+    print(f"[skills-sync] 本地触发约定已刷新：{trig_total} 个技能（含基建 skill-dispatch），索引 .run/skill-src/INDEX.md")
+    if unreg:
+        print(f"[skills-sync] 提示：以下 {len(unreg)} 个 --add 技能未在 registry.json 中，已用其 frontmatter description 自动生成触发场景：{', '.join(unreg)}")
     print(f"[skills-sync] 批量结果：就绪 {ok_count} 个，失败 {fail_count} 个。目录：.run/skill-src/（已被 Git 忽略）")
     return 1 if (strict and fail_count > 0) else 0
 
@@ -221,7 +370,11 @@ def _add_one(spec: str) -> int:
         print(f"[skills-sync] 追加下载失败（{spec}）：{e}", file=sys.stderr)
         return 1
     rel = dst.relative_to(ROOT).as_posix() + "/SKILL.md"
-    print(f"[skills-sync] 已下载到本地忽略目录：{rel}（先用 Read 通读再使用；不会进入 Git 跟踪）")
+    try:
+        _rebuild_local_triggers()
+    except Exception as e:  # noqa: BLE001 - 本地索引失败不影响已下载文件可用
+        print(f"[skills-sync] 警告：本地触发索引刷新异常：{e}", file=sys.stderr)
+    print(f"[skills-sync] 已下载到本地忽略目录：{rel}（已写入触发场景与标准话术；先用 Read 通读再使用；不会进入 Git 跟踪）")
     return 0
 
 
