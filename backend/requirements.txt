@@ -41,3 +41,5 @@ numpy==1.26.4
 pandas==2.2.3
 # PDF 导出依赖（M-005/M-006：修复运行环境缺失导致的 PDF 500）
 reportlab==5.1.0
+# pypdf：测试与 OCR 脚本依赖（正式依赖以 pyproject.toml + uv.lock 为准，推荐 `uv sync`）
+pypdf==7.4.2

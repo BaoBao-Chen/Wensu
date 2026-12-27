@@ -20,19 +20,21 @@ backend/
 
 ## 本仓库运行方式
 
-### 1. 建立虚拟环境与安装依赖
+### 1. 建立虚拟环境与安装依赖（uv）
 
-要求 Python 3.10+（旧项目实测 venv 解释器为 Python 3.10.20）。
+要求 Python `>=3.10,<3.12`（推荐 3.10.x；`uv` 会自动选择或下载兼容解释器，不要直接拿系统 Python 3.13 建环境）。
 
 ```powershell
-# 在 backend/ 目录下
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
+# 在 backend/ 目录下：创建/复用 .venv 并按 pyproject.toml + uv.lock 精确同步（含 dev 测试组）
+uv sync
+
+# 若新增/修改了 pyproject.toml 依赖：
+uv lock
+uv sync
 ```
 
-> 迁移验证阶段复用旧项目已装好依赖的 venv：
-> `F:\project\smartkb-rag\.venv\Scripts\python.exe`，未在新目录重建 venv（chromadb 等依赖安装较慢）。
+> `pyproject.toml` + `uv.lock` 是依赖唯一来源；`requirements*.txt` 仅作 pip 兼容保留。
+> `uv run ...` 会自动使用本目录 `.venv`，无需手动 Activate。
 
 ### 2. 配置
 
@@ -46,8 +48,10 @@ pip install -r requirements-dev.txt
 ### 3. 启动后端
 
 ```powershell
-# 在 backend/ 目录下
-uvicorn app.main:app --port 8000 --reload
+# 在 backend/ 目录下（推荐不启用 --reload，避免文件变动产生多实例）
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# 或使用本目录 Makefile：make backend
 ```
 
 - 健康检查：`GET http://127.0.0.1:8000/api/health`
@@ -57,10 +61,10 @@ uvicorn app.main:app --port 8000 --reload
 
 ```powershell
 # 全量（离线，无外网依赖）
-python -m pytest -q
+uv run pytest tests -q
 
 # 失败即停 / 查看详细用例
-python -m pytest -x -v
+uv run pytest tests -x -v
 ```
 
 ## 接口契约

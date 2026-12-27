@@ -1,0 +1,92 @@
+# 文溯 WenSu · 项目根 Makefile
+# 依赖管理：后端 uv（pyproject.toml + uv.lock），前端 pnpm（package.json + pnpm-lock.yaml）
+# 兼容 Windows GNU Make（cmd.exe 作为默认 shell，无 bash 语法）与 Linux/macOS。
+# 环境变量通过 GNU Make export 指令导出，不依赖 shell 的 `VAR=val cmd` 写法。
+
+UV ?= uv
+PNPM ?= pnpm
+BACKEND_PORT ?= 8000
+FRONTEND_PORT ?= 5173
+PYTHON ?= 3.10
+
+# 前端默认以 real 模式运行与打包（mock 仅用于纯前端设计预览，build 门禁强制 real）
+export VITE_API_MODE := real
+export VITE_API_BASE := /api
+export VITE_PROXY_TARGET := http://127.0.0.1:8000
+
+.DEFAULT_GOAL := help
+
+.PHONY: help install setup sync lock env init-env \
+        backend frontend dev-backend dev-frontend start stop \
+        test test-backend test-frontend typecheck lint build \
+        clean doctor
+
+help:
+	@echo WenSu Makefile targets:
+	@echo   make setup / install   安装全部依赖（后端 uv sync + 前端 pnpm install --frozen-lockfile）
+	@echo   make lock              重新生成后端 uv.lock（修改 backend/pyproject.toml 后执行）
+	@echo   make init-env          首次初始化配置文件（复制 .env.example 为 .env / .env.local，不覆盖已有）
+	@echo   make backend           前台启动后端 FastAPI  http://127.0.0.1:8000
+	@echo   make frontend          前台启动前端 Vite    http://127.0.0.1:5173
+	@echo   make start / stop      后台一键启动 / 停止前后端（调用 PowerShell 7 脚本）
+	@echo   make test              全量测试（后端 pytest + 前端 vitest）
+	@echo   make test-backend      仅跑后端 pytest
+	@echo   make test-frontend     仅跑前端 vitest
+	@echo   make typecheck         前端 TypeScript 类型检查（tsc --noEmit）
+	@echo   make lint              前端 ESLint
+	@echo   make build             前端生产构建（强制 real 模式 + tsc + vite build）
+	@echo   make doctor            检查本机工具链版本是否就绪
+	@echo   make clean             清理 Python 缓存（不碰数据库、上传文件与向量库）
+
+install: setup
+setup:
+	cd backend && $(UV) sync
+	cd frontend && $(PNPM) install --frozen-lockfile
+
+sync:
+	cd backend && $(UV) sync
+
+lock:
+	cd backend && $(UV) lock
+
+init-env:
+	cd backend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('backend env ready')"
+	cd frontend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env.local')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('frontend env ready')"
+
+doctor:
+	$(UV) --version
+	$(PNPM) --version
+	node --version
+	cd backend && $(UV) run python --version
+
+backend dev-backend:
+	cd backend && $(UV) run uvicorn app.main:app --host 127.0.0.1 --port $(BACKEND_PORT)
+
+frontend dev-frontend:
+	cd frontend && $(PNPM) dev --host 127.0.0.1 --port $(FRONTEND_PORT) --strictPort
+
+start:
+	pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1 -BackendPort $(BACKEND_PORT) -FrontendPort $(FRONTEND_PORT)
+
+stop:
+	pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/stop-dev.ps1 -BackendPort $(BACKEND_PORT) -FrontendPort $(FRONTEND_PORT)
+
+test: test-backend test-frontend
+
+test-backend:
+	cd backend && $(UV) run pytest tests -q
+
+test-frontend:
+	cd frontend && $(PNPM) test
+
+typecheck:
+	cd frontend && $(PNPM) typecheck
+
+lint:
+	cd frontend && $(PNPM) lint
+
+build:
+	cd frontend && $(PNPM) build
+
+clean:
+	cd backend && $(UV) run --no-project python -c "import pathlib,shutil; [shutil.rmtree(p,ignore_errors=True) for p in pathlib.Path('.').rglob('__pycache__')]; shutil.rmtree('.pytest_cache',ignore_errors=True); print('python caches cleaned')"

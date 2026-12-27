@@ -1,0 +1,50 @@
+[project]
+name = "wensu-backend"
+version = "0.1.0"
+description = "文溯 WenSu 后端：FastAPI + RAG 文献问答、章节总结与跨文档对比"
+readme = "README.md"
+requires-python = ">=3.10,<3.12"
+
+# 运行时依赖：原 requirements.txt 全量迁移 + 补齐遗漏的 pypdf（tests 与 scripts/ocr_theses.py 使用）
+dependencies = [
+    "fastapi==0.115.0",
+    "uvicorn==0.30.6",
+    "pydantic==2.9.2",
+    "pydantic-settings==2.5.2",
+    "python-multipart==0.0.12",
+    "sse-starlette==2.1.3",
+    "requests==2.34.2",
+    "openai==3.76.0",
+    "httpx==0.27.2",
+    "langchain-core==1.7.7",
+    "langchain-openai==1.7.4",
+    "langchain-protocol==0.0.22",
+    "langsmith==0.14.17",
+    "jsonpatch==1.46",
+    "tiktoken==0.14.0",
+    "PyYAML==6.0.5",
+    "chromadb==0.5.5",
+    "pdfplumber==0.11.4",
+    "python-docx==1.1.2",
+    "beautifulsoup4==4.12.3",
+    "python-dotenv==1.0.1",
+    "loguru==0.7.2",
+    "tenacity==9.0.0",
+    "numpy==1.26.4",
+    "pandas==2.2.3",
+    "reportlab==5.1.0",
+    "pypdf==7.4.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-cov==5.0.0",
+]
+
+[tool.uv]
+# 非打包应用：只安装依赖，不把当前目录作为包构建进 .venv
+package = false
+
+# 国内网络拉包慢时，可自行设置环境变量 UV_DEFAULT_INDEX 为镜像地址（如清华/阿里源），无需改本文件。
