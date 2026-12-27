@@ -5,10 +5,11 @@
  * - 命中统计：真实 retrieval 帧渲染漏斗 + 最高分 + 门槛通过 + 得分四桶分布；
  *   无 retrieval 帧显示空态，禁止编数
  */
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode, type MouseEvent } from 'react'
 import { useChapters } from '@/api/queries'
 import type { Citation, ChapterNode, RetrievalInfo } from '@/api/types'
 import { EmptyState } from './ui/EmptyState'
+import { shortDocName, shouldClampSnippet } from '@/lib/chatSnippet'
 
 type TabKey = 'citations' | 'chapters' | 'stats'
 
@@ -64,7 +65,8 @@ function ChapterGroup({
     [citations],
   )
   const chain = useMemo(() => collectAncestors(nodes, hitIds), [nodes, hitIds])
-  const docName = citations[0]?.doc_name || '未命名文档'
+  const fullName = citations[0]?.doc_name || '未命名文档'
+  const docName = shortDocName(citations[0]?.doc_name) || '未命名文档'
 
   const renderRows = (list: ChapterNode[], depth: number): ReactNode[] =>
     list.flatMap((node) => {
@@ -90,14 +92,18 @@ function ChapterGroup({
   if (nodes.length === 0) {
     return (
       <div className="ch-group">
-        <div className="ch-doc">{docName}</div>
+        <div className="ch-doc" title={fullName}>
+          {docName}
+        </div>
         <EmptyState compact title="无章节索引" />
       </div>
     )
   }
   return (
     <div className="ch-group">
-      <div className="ch-doc">{docName}</div>
+      <div className="ch-doc" title={fullName}>
+        {docName}
+      </div>
       {renderRows(nodes, 0)}
     </div>
   )
@@ -204,6 +210,79 @@ function StatsTab({ retrieval }: { retrieval: RetrievalInfo | null }) {
 
 /* ---------------- 面板主体 ---------------- */
 
+function SrcCard({
+  c,
+  active,
+  onCite,
+}: {
+  c: Citation
+  active: boolean
+  onCite: (n: number) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const clamp = shouldClampSnippet(c.text_snippet)
+  const clamped = clamp && !open
+
+  const fullName = c.doc_name || '未命名文档'
+  const shortName = shortDocName(c.doc_name) || '未命名文档'
+
+  const toggle = (e: MouseEvent) => {
+    e.stopPropagation()
+    setOpen((v) => !v)
+  }
+
+  return (
+    <div
+      className={`src${active ? ' on' : ''}`}
+      role="button"
+      tabIndex={0}
+      onClick={() => onCite(c.index)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') onCite(c.index)
+      }}
+    >
+      <div className="src-top">
+        <div className="src-num">{c.index}</div>
+        <div className="src-doc" title={fullName}>
+          {shortName}
+        </div>
+        <div className="src-score">
+          <span>{c.score != null ? c.score.toFixed(2) : '—'}</span>
+          <span className="score-bar">
+            <i style={{ width: `${c.score != null ? Math.min(100, Math.max(0, c.score * 100)) : 0}%` }} />
+          </span>
+        </div>
+      </div>
+      <div className={`quote${clamped ? ' is-clamped' : open ? ' is-open' : ''}`}>
+        <div className="meta">
+          {c.section_title ? `§${c.section_title} · ` : ''}
+          {c.page_start != null ? `第 ${c.page_start} 页` : '页码未知'}
+        </div>
+        {c.text_snippet}
+        {clamp && (
+          <button
+            type="button"
+            className="quote-toggle"
+            onClick={toggle}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                setOpen((v) => !v)
+              }
+            }}
+          >
+            {open ? '收起' : '展开全文'}
+          </button>
+        )}
+      </div>
+      <div className="src-foot">
+        <span>{c.page_start != null ? `已定位 PDF p.${c.page_start}` : '未定位页码'}</span>
+      </div>
+    </div>
+  )
+}
+
 export function SourcePanel({ citations, retrieval, activeCite, onCite }: SourcePanelProps) {
   const [tab, setTab] = useState<TabKey>('citations')
   return (
@@ -230,44 +309,9 @@ export function SourcePanel({ citations, retrieval, activeCite, onCite }: Source
             <EmptyState compact title="本轮没有引用片段" />
           ) : (
             <div className="src-list">
-              {citations.map((c) => {
-                const active = activeCite === c.index
-                return (
-                  <div
-                    key={c.chunk_id || c.index}
-                    className={`src${active ? ' on' : ''}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onCite(c.index)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') onCite(c.index)
-                    }}
-                  >
-                    <div className="src-top">
-                      <div className="src-num">{c.index}</div>
-                      <div className="src-doc">{c.doc_name || '未命名文档'}</div>
-                      <div className="src-score">
-                        <span>{c.score != null ? c.score.toFixed(2) : '—'}</span>
-                        <span className="score-bar">
-                          <i style={{ width: `${c.score != null ? Math.min(100, Math.max(0, c.score * 100)) : 0}%` }} />
-                        </span>
-                      </div>
-                    </div>
-                    <div className="quote">
-                      <div className="meta">
-                        {c.section_title ? `§${c.section_title} · ` : ''}
-                        {c.page_start != null ? `第 ${c.page_start} 页` : '页码未知'}
-                      </div>
-                      {c.text_snippet}
-                    </div>
-                    <div className="src-foot">
-                      <span>
-                        {c.page_start != null ? `已定位 PDF p.${c.page_start}` : '未定位页码'}
-                      </span>
-                    </div>
-                  </div>
-                )
-              })}
+              {citations.map((c) => (
+                <SrcCard key={c.chunk_id || c.index} c={c} active={activeCite === c.index} onCite={onCite} />
+              ))}
             </div>
           )
         ) : null}

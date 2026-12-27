@@ -83,6 +83,8 @@ function MarkdownAnswer({ content, activeCite, onCite, live }: MarkdownAnswerPro
     ),
     em: ({ children }: { children?: ReactNode }) => <em>{walk(children, activeCite, onCite)}</em>,
     h3: ({ children }: { children?: ReactNode }) => <h3>{walk(children, activeCite, onCite)}</h3>,
+    h2: ({ children }: { children?: ReactNode }) => <h2>{walk(children, activeCite, onCite)}</h2>,
+    h4: ({ children }: { children?: ReactNode }) => <h4>{walk(children, activeCite, onCite)}</h4>,
     table: ({ children }: { children?: ReactNode }) => <table className="tbl">{children}</table>,
     th: ({ children }: { children?: ReactNode }) => <th>{walk(children, activeCite, onCite)}</th>,
     td: ({ children }: { children?: ReactNode }) => <Cell>{children}</Cell>,

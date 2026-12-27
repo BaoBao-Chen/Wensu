@@ -197,3 +197,119 @@
 .ai-foot {
   flex-wrap: wrap;
 }
+
+/* ================= 证据卡 / 溯源片段：折叠与短名展示 ================= */
+
+/* 证据卡内层包裹（序号 + 文本/元信息两栏） */
+.ev-body {
+  min-width: 0;
+}
+
+/* 片段默认折叠 3 行；展开后完整可读 */
+.ev-txt.is-clamped {
+  -webkit-line-clamp: 3;
+}
+.ev-txt.is-open {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
+/* 文档短名：单行省略，悬浮 title 展示完整全名 */
+.ev-doc {
+  min-width: 0;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 展开 / 收起按钮（仅长片段渲染） */
+.ev-toggle,
+.quote-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--orange-d);
+  font-family: var(--sans);
+  font-size: 10.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: 0.15s;
+}
+.ev-toggle:hover,
+.quote-toggle:hover {
+  background: var(--orange-05);
+  border-color: rgba(237, 114, 63, 0.32);
+}
+
+/* 溯源面板原文片段：默认折叠 3 行 */
+.quote.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+}
+.quote.is-open {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+.quote-toggle {
+  margin-top: 7px;
+}
+
+/* ================= 答案长文可读性（不改配色） ================= */
+
+/* 行宽上限：避免超宽屏一行过长，保持舒适阅读行长 */
+.answer {
+  max-width: 720px;
+}
+
+/* 段距：末段不再补底距 */
+.answer p {
+  margin: 0 0 13px;
+}
+.answer > p:last-child {
+  margin-bottom: 0;
+}
+
+/* 列表间距：层级之间留呼吸，嵌套列表不贴紧 */
+.answer ol,
+.answer ul {
+  margin: 0 0 14px;
+}
+.answer li {
+  margin-bottom: 6px;
+}
+.answer li > ul,
+.answer li > ol {
+  margin: 6px 0 2px;
+}
+
+/* 标题层级：h2 / h4 与既有 h3 同色系，逐级收窄字号与边距 */
+.answer h2 {
+  font-family: var(--serif);
+  font-size: 15.5px;
+  font-weight: 600;
+  margin: 20px 0 10px;
+  color: var(--jade-dd);
+  letter-spacing: 0.02em;
+}
+.answer h4 {
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 14px 0 8px;
+  color: var(--jade-d);
+}
+
+/* 引用角标保持整体不跨行断字 */
+.cite {
+  white-space: nowrap;
+}
