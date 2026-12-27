@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "packageManager": "pnpm@11.22.0",
   "description": "文溯 WenSu · 毕设文献智能问答 — 前端骨架",
   "scripts": {
     "dev": "vite",

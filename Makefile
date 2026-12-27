@@ -1,10 +1,10 @@
 # 文溯 WenSu · 项目根 Makefile
-# 依赖管理：后端 uv（pyproject.toml + uv.lock），前端 pnpm（package.json + pnpm-lock.yaml）
+# 依赖管理：后端 uv（pyproject.toml + uv.lock），前端 pnpm（由 Node 自带 Corepack 按 package.json#packageManager 精确提供，无需全局安装）
 # 兼容 Windows GNU Make（cmd.exe 作为默认 shell，无 bash 语法）与 Linux/macOS。
 # 环境变量通过 GNU Make export 指令导出，不依赖 shell 的 `VAR=val cmd` 写法。
 
 UV ?= uv
-PNPM ?= pnpm
+PNPM ?= corepack pnpm
 BACKEND_PORT ?= 8000
 FRONTEND_PORT ?= 5173
 
@@ -60,7 +60,9 @@ init-env:
 	cd frontend && $(UV) run --no-project python -c "import pathlib,shutil; pairs=[('.env.example','.env.local')]; [shutil.copy(f,t) for f,t in pairs if not pathlib.Path(t).exists()]; print('frontend env ready')"
 
 doctor:
+	@echo make $(MAKE_VERSION) ready
 	$(UV) --version
+	corepack --version
 	$(PNPM) --version
 	node --version
 	cd backend && $(UV) run python --version

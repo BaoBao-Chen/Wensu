@@ -54,6 +54,9 @@ frontend/.vite/
 frontend/coverage/
 *.tsbuildinfo
 
+# ---- 本地 IDE/扩展运行时钩子（非项目 CI，禁止入库）----
+/.github/modernize/
+
 # ---- 临时产物 ----
 .run/
 tmp/

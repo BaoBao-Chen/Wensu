@@ -20,6 +20,12 @@ backend/
 
 ## 本仓库运行方式
 
+### 0. 必装工具
+
+项目以 **Makefile + uv + Corepack(pnpm)** 为标准工作流，拉取仓库后需要提前准备：
+- **Git**、**Make**、**uv**（Python 解释器与后端依赖全由 uv 自动获取/管理，无需手动安装 Python）
+- **Node.js LTS**（自带 Corepack，自动按 `frontend/package.json` 的 `packageManager` 字段调用精确版本 `pnpm@11.22.0`，无需全局安装 pnpm）
+
 ### 1. 建立虚拟环境与安装依赖（uv）
 
 Python 版本由 `pyproject.toml` 的 `requires-python = ">=3.10,<3.12"` 约束：**装 uv 即可，不需要手动下载 Python**——`uv` 会自动下载/使用其托管的 Python 3.10 或 3.11（实测自动用托管 Python 3.11.18 全新安装并 670 个测试全过）。
