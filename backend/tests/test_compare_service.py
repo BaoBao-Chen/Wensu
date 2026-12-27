@@ -563,42 +563,9 @@ class TestCompareRoutes:
                 "doc_04": [_res("c41", "移动目标定位与监控方案设计", 0.85, "doc_04")],
             }
         )
-        # 阶段 1：两篇各自独立抽取要点；阶段 2：对齐；阶段 3：成稿
-        stage1_03 = json.dumps(
-            {"summary": "doc_03 围绕化工仿真建模展开",
-             "points": [{"dimension": "研究内容", "fact": "化工仿真系统建模",
-                         "citations": [1]}]},
-            ensure_ascii=False,
-        )
-        stage1_04 = json.dumps(
-            {"summary": "doc_04 围绕移动目标定位展开",
-             "points": [{"dimension": "研究内容", "fact": "移动目标定位监控",
-                         "citations": [2]}]},
-            ensure_ascii=False,
-        )
-        stage2 = json.dumps(
-            {"rows": [{"dimension": "研究内容",
-                       "per_doc": {"doc_03": "化工仿真系统建模", "doc_04": "移动目标定位监控"},
-                       "citations": {"doc_03": [1], "doc_04": [2]},
-                       "conflict": False, "note": "研究对象不同"}],
-             "conclusion": "两篇方向互补",
-             "differences": ["研究对象不同"]},
-            ensure_ascii=False,
-        )
-        stage3 = json.dumps(
-            {
-                "docs": [
-                    {"doc_id": "doc_03", "summary": "doc_03 围绕化工仿真建模展开"},
-                    {"doc_id": "doc_04", "summary": "doc_04 围绕移动目标定位展开"},
-                ],
-                "conclusion": "两篇方向互补",
-                "differences": ["研究对象不同"],
-            },
-            ensure_ascii=False,
-        )
-        service, llm = _make_service(
-            store, [stage1_03, stage1_04, stage2, stage3], tmp_path
-        )
+        # 新契约：只生成对比结论（单次 LLM 成稿），不再产矩阵/差异卡/对齐度
+        conclusion_md = "**一、总体判断**\n两篇方向互补：一篇侧重建模，一篇侧重定位监控。[来源 1][来源 2]"
+        service, llm = _make_service(store, [conclusion_md], tmp_path)
 
         result = service.compare_detail(
             doc_ids=DOCS, question="两篇的研究内容与方法有何差异"
@@ -619,16 +586,14 @@ class TestCompareRoutes:
             assert ev["score"] >= 0
             assert ev["doc_id"] == doc
 
-        assert by_doc["doc_03"]["summary"] == "doc_03 围绕化工仿真建模展开"
-        assert result["conclusion"] == "两篇方向互补"
-        assert result["differences"] == ["研究对象不同"]
-        # 阶段 1 逐篇调用一次 + 对齐一次 + 成稿一次
-        assert llm.calls == 4
-        # 三阶段调试信息落盘在服务实例上（不进 HTTP 响应契约）
+        assert result["conclusion"] == conclusion_md
+        assert result["matrix"] == []
+        assert result["differences"] == []
+        assert result["difference_cards"] == []
+        assert result["alignment"] is None
+        assert llm.calls == 1
         assert service._last_detail_debug is not None
-        assert set(service._last_detail_debug["stages"]) >= {
-            "extract_ms", "align_ms", "compose_ms"
-        }
+        assert "conclusion_only_ms" in service._last_detail_debug["stages"]
 
     def test_detail_missing_doc_has_explicit_empty_state(self, tmp_path):
         """无证据文档：found=false、evidences 为空、摘要为明确空态文案"""
@@ -670,25 +635,48 @@ class TestCompareRoutes:
             assert block["found"] is False
             assert block["evidences"] == []
             assert block["summary"] == NO_EVIDENCE_TEXT
-        assert result["conclusion"] == ""
+        assert result["conclusion"] != ""
         assert result["differences"] == []
 
     def test_detail_llm_parse_failure_degrades_gracefully(self, tmp_path):
-        """摘要模型解析失败降级：证据仍返回，摘要取首片段，不抛错"""
+        """结论生成返回裸 JSON/短桩时拒收，降级为带证据的自然语言结论且不抛错"""
         store = FakeStore(
             {
                 "doc_03": [_res("c31", "化工仿真系统的建模与功能模块", 0.9, "doc_03")],
                 "doc_04": [_res("c41", "移动目标定位与监控方案设计", 0.85, "doc_04")],
             }
         )
-        service, _ = _make_service(store, ["坏输出：没有 JSON"], tmp_path)
+        service, _ = _make_service(
+            store, ['{"summary": "甲", "points": []}', '{"summary": "乙"}'], tmp_path
+        )
 
         result = service.compare_detail(doc_ids=DOCS)
 
         assert all(d["found"] is True for d in result["docs"])
         assert all(len(d["evidences"]) == 1 for d in result["docs"])
-        assert result["conclusion"] == ""
+        assert result["conclusion"] and not result["conclusion"].startswith("{")
         assert result["differences"] == []
+        assert result["matrix"] == []
+
+    def test_detail_strips_markdown_fence_and_json_conclusion(self, tmp_path):
+        """模型用 markdown 围栏或 JSON 包裹 conclusion 字段时，只取干净的结论文本"""
+        store = FakeStore(
+            {
+                "doc_03": [_res("c31", "化工仿真系统的建模与功能模块", 0.9, "doc_03")],
+                "doc_04": [_res("c41", "移动目标定位与监控方案设计", 0.85, "doc_04")],
+            }
+        )
+        inner = "两篇文献在建模路径与验证指标上各有侧重，前者偏理论建模，后者偏工程定位实现，适合互补引用。"
+        fenced = f"```markdown\n{inner}\n```"
+        service, _ = _make_service(store, [fenced], tmp_path)
+        result = service.compare_detail(doc_ids=DOCS)
+        assert result["conclusion"] == inner
+
+        service2, _ = _make_service(
+            store, [json.dumps({"conclusion": inner}, ensure_ascii=False)], tmp_path
+        )
+        result2 = service2.compare_detail(doc_ids=DOCS)
+        assert result2["conclusion"] == inner
 
     def test_detail_unknown_doc_raises_404(self, tmp_path):
         store = FakeStore(
@@ -706,17 +694,8 @@ class TestCompareRoutes:
                 "doc_04": [_res("c41", "移动目标定位与监控方案设计", 0.85, "doc_04")],
             }
         )
-        llm_payload = json.dumps(
-            {
-                "docs": [
-                    {"doc_id": "doc_03", "summary": "摘要三"},
-                    {"doc_id": "doc_04", "summary": "摘要四"},
-                ],
-                "conclusion": "互补",
-                "differences": ["差异一"],
-            },
-            ensure_ascii=False,
-        )
+        inner = "两篇文献分别聚焦系统建模与移动目标定位，研究层次互补，可在第二章并列引用形成方法链。"
+        llm_payload = f"```markdown\n{inner}\n```"
         service, _ = _make_service(store, [llm_payload], tmp_path)
         client = self._client(service)
 
@@ -729,8 +708,9 @@ class TestCompareRoutes:
         assert len(body["docs"]) == 2
         ev = body["docs"][0]["evidences"][0]
         assert {"text", "page_start", "page_end", "section_path", "score"} <= set(ev)
-        assert body["conclusion"] == "互补"
-        assert body["differences"] == ["差异一"]
+        assert body["conclusion"] == inner
+        assert body["differences"] == []
+        assert body["matrix"] == []
 
     def test_post_detail_returns_404_for_unknown_doc(self, tmp_path):
         store = FakeStore(

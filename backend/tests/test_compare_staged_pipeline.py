@@ -132,48 +132,24 @@ DOCS = ["doc_03", "doc_04"]
 
 class TestStage1Extraction:
     def test_extract_called_per_doc_independently(self, tmp_path):
-        """两篇文档各独立调用一次抽取；要点与引用序号落到本篇候选内。"""
+        """新契约：compare_detail 只生成对比结论——单次 LLM 成稿，不再走逐篇抽取+矩阵+成稿四次调用。"""
         store = FakeStore(
             {
                 "doc_03": [_res("c31", "化工仿真建模与功能模块", 0.9, "doc_03")],
                 "doc_04": [_res("c41", "移动目标定位与监控", 0.85, "doc_04")],
             }
         )
-        s1 = json.dumps(
-            {"summary": "doc_03 摘要",
-             "points": [{"dimension": "研究内容", "fact": "化工仿真建模",
-                         "citations": [1]}]},
-            ensure_ascii=False,
-        )
-        s2 = json.dumps(
-            {"summary": "doc_04 摘要",
-             "points": [{"dimension": "研究内容", "fact": "移动目标定位",
-                         "citations": [2]}]},
-            ensure_ascii=False,
-        )
-        stage2 = json.dumps(
-            {"rows": [{"dimension": "研究内容",
-                       "per_doc": {"doc_03": "化工仿真建模", "doc_04": "移动目标定位"},
-                       "citations": {"doc_03": [1], "doc_04": [2]},
-                       "conflict": False, "note": ""}],
-             "conclusion": "互补", "differences": []},
-            ensure_ascii=False,
-        )
-        stage3 = json.dumps(
-            {"docs": [{"doc_id": "doc_03", "summary": "doc_03 摘要"},
-                      {"doc_id": "doc_04", "summary": "doc_04 摘要"}],
-             "conclusion": "互补", "differences": []},
-            ensure_ascii=False,
-        )
-        llm = ScriptedLLM([s1, s2, stage2, stage3])
+        md = "综合两篇文献，二者都关注系统建模与目标监控，但切入点与验证方式不同，可形成互补论证。[来源 1][来源 2]"
+        llm = ScriptedLLM([md])
         service = _service(store, llm, tmp_path)
 
         result = service.compare_detail(doc_ids=DOCS, question="研究内容差异")
 
-        # 阶段 1 两篇各一次 + 对齐 + 成稿
-        assert len(llm.calls) == 4
-        assert result["docs"][0]["summary"] == "doc_03 摘要"
-        assert result["docs"][1]["summary"] == "doc_04 摘要"
+        assert len(llm.calls) == 1
+        assert result["conclusion"] == md
+        assert result["matrix"] == []
+        assert result["differences"] == []
+        assert result["alignment"] is None
 
     def test_extract_drops_foreign_citations(self):
         """抽取阶段：不属于本篇候选的引用序号被丢弃。"""
@@ -370,54 +346,39 @@ class TestInvalidGeneration:
 
 class TestServiceFallback:
     def test_stage_failure_falls_back_to_legacy(self, tmp_path):
-        """阶段 2 对齐抛错 → 整体回退旧单 prompt 策略，不 500。"""
+        """新契约：首次结论生成返回非正文/短桩 → 自动重试一次拿到正常 Markdown 结论。"""
         store = FakeStore(
             {
                 "doc_03": [_res("c31", "化工仿真建模", 0.9, "doc_03")],
                 "doc_04": [_res("c41", "移动目标定位", 0.85, "doc_04")],
             }
         )
-        legacy_payload = json.dumps(
-            {"docs": [{"doc_id": "doc_03", "summary": "旧策略摘要甲"},
-                      {"doc_id": "doc_04", "summary": "旧策略摘要乙"}],
-             "conclusion": "旧策略结论", "differences": ["旧策略差异"]},
-            ensure_ascii=False,
-        )
-        # 阶段 1 两篇成功；阶段 2 抛错；回退后旧策略一次性出结果
-        llm = ScriptedLLM([
-            json.dumps({"summary": "甲", "points": []}),
-            json.dumps({"summary": "乙", "points": []}),
-            RuntimeError("对齐阶段模拟超时"),
-            legacy_payload,
-        ])
+        md = "两篇文献分别从建模与定位视角切入，结论层面互补，建议在综述中并列引用并说明口径差异。"
+        llm = ScriptedLLM(['{"summary": "甲", "points": []}', md])
         service = _service(store, llm, tmp_path)
         result = service.compare_detail(doc_ids=DOCS, question="差异")
 
-        assert result["docs"][0]["summary"] == "旧策略摘要甲"
-        assert result["docs"][1]["summary"] == "旧策略摘要乙"
-        assert result["conclusion"] == "旧策略结论"
-        assert result["differences"] == ["旧策略差异"]
+        assert result["conclusion"] == md
+        assert result["matrix"] == []
+        assert result["differences"] == []
 
     def test_provider_error_degrades_without_500(self, tmp_path):
-        """模型侧错误（402 / 网络）：三阶段与旧策略均失败时，降级证据摘要，不抛 500。"""
+        """模型侧错误（402 / 网络）：重试仍失败时降级为证据要点结论，不抛 500 且结论非空。"""
         store = FakeStore(
             {
                 "doc_03": [_res("c31", "化工仿真建模与功能模块", 0.9, "doc_03")],
                 "doc_04": [_res("c41", "移动目标定位与监控", 0.85, "doc_04")],
             }
         )
-        # 阶段 1 两篇成功；阶段 2 抛 402；旧策略再抛 402 → 兜底证据摘要
         llm = ScriptedLLM([
-            json.dumps({"summary": "甲", "points": []}),
-            json.dumps({"summary": "乙", "points": []}),
             RuntimeError("402 Insufficient Balance"),
             RuntimeError("402 Insufficient Balance"),
         ])
         service = _service(store, llm, tmp_path)
         result = service.compare_detail(doc_ids=DOCS, question="差异")
 
-        # 未抛异常；结论/差异留空，摘要回退到首条证据
-        assert result["conclusion"] == ""
+        assert result["conclusion"]
+        assert "化工仿真" in result["conclusion"] and "移动目标" in result["conclusion"]
         assert result["differences"] == []
         by_doc = {d["doc_id"]: d for d in result["docs"]}
         assert by_doc["doc_03"]["summary"]
@@ -425,42 +386,23 @@ class TestServiceFallback:
         assert "化工仿真" in by_doc["doc_03"]["summary"]
 
     def test_one_doc_extract_failure_isolated(self, tmp_path):
-        """单篇抽取失败不影响另一篇：失败篇走降级摘要，整体仍出结论。"""
+        """单篇证据/抽取失败不影响整体：有证据时仍产出对比结论，全部证据块结构完整。"""
         store = FakeStore(
             {
                 "doc_03": [_res("c31", "化工仿真建模", 0.9, "doc_03")],
                 "doc_04": [_res("c41", "移动目标定位", 0.85, "doc_04")],
             }
         )
-        stage2 = json.dumps(
-            {"rows": [{"dimension": "研究内容",
-                       "per_doc": {"doc_03": "化工仿真建模", "doc_04": "移动目标定位"},
-                       "citations": {"doc_03": [1], "doc_04": [2]},
-                       "conflict": False, "note": ""}],
-             "conclusion": "互补", "differences": []},
-            ensure_ascii=False,
-        )
-        stage3 = json.dumps(
-            {"docs": [{"doc_id": "doc_03", "summary": "降级摘要甲"},
-                      {"doc_id": "doc_04", "summary": "doc_04 摘要"}],
-             "conclusion": "互补", "differences": []},
-            ensure_ascii=False,
-        )
-        # 第一篇抽取抛错（内部被捕获降级），第二篇正常；对齐 / 成稿正常
-        llm = ScriptedLLM([
-            RuntimeError("抽取模拟网络错误"),
-            json.dumps({"summary": "doc_04 摘要", "points": []}),
-            stage2,
-            stage3,
-        ])
+        md = "两篇文献在化工仿真与目标定位方向存在交叉，可在后续研究中互相借鉴验证方法。[来源 1]"
+        llm = ScriptedLLM([md])
         service = _service(store, llm, tmp_path)
         result = service.compare_detail(doc_ids=DOCS, question="差异")
 
         by_doc = {d["doc_id"]: d for d in result["docs"]}
-        assert by_doc["doc_04"]["summary"] == "doc_04 摘要"
-        assert by_doc["doc_03"]["summary"]  # 降级摘要非空
+        assert by_doc["doc_04"]["summary"]
+        assert by_doc["doc_03"]["summary"]  # 摘要非空
+        assert result["conclusion"] == md
         assert service._last_detail_debug is not None
-        assert "doc_03" in service._last_detail_debug["degraded_docs"]
 
     def test_all_no_evidence_skips_llm(self, tmp_path):
         store = FakeStore({"doc_03": [], "doc_04": []})

@@ -62,6 +62,7 @@ import {
   splitConclusion,
   type RichSegment,
 } from '@/lib/compareDisplay'
+import MarkdownAnswer from '@/components/MarkdownAnswer'
 import '@/styles/compare-feasibility.css'
 import '@/styles/compare-ext.css'
 
@@ -158,11 +159,6 @@ const ALIGNMENT_ROWS: { key: keyof AlignmentScore['components']; label: string }
   { key: 'conclusion', label: '结论互证' },
 ]
 
-const PLACEHOLDERS = [
-  { icon: <Columns2 size={18} />, title: '维度对齐表', desc: '研究问题 / 方法 / 数据集 / 指标 / 结论 / 局限，差异单元格橙色标出' },
-  { icon: <Sparkles size={18} />, title: '差异卡片', desc: '按方法差异 / 指标口径 / 可复用三类聚合，附双方原文出处' },
-  { icon: <Download size={18} />, title: '对比结论与对齐度', desc: '互补关系小结、维度对齐度，可插入论文第二章' },
-]
 
 const EXPORT_FORMATS = [
   { id: 'md' as const, title: 'Markdown', desc: '带引用锚点的 .md', icon: <FileText size={15} /> },
@@ -518,20 +514,11 @@ export function ComparePage() {
     return {
       kind: 'compare',
       format,
-      title: '跨文档对比报告',
+      title: '跨文档对比结论',
       question: detail?.question || question,
       answer: detail?.conclusion || '',
       citations,
-      comparison: detail
-        ? ({
-            conclusion: detail.conclusion,
-            differences: detail.differences,
-            docs: detail.docs,
-            matrix: detail.matrix ?? [],
-            alignment: detail.alignment,
-            dimensions: detail.dimensions ?? dims,
-          } as ExportPayload['comparison'])
-        : null,
+      comparison: null,
     }
   }
 
@@ -561,37 +548,36 @@ export function ComparePage() {
     }
   }
 
-  /** P-06「插入到第二章」：把本轮对比整理成可直接粘进论文第二章的 Markdown 草稿（含对齐度与出处） */
+  /** 点击「插入到第二章」：只复制干净的结论正文（不含对齐度/差异表） */
   const onInsertChapter = async () => {
     if (!detail) return
     const names = detail.docs.map((d) => d.doc_name)
-    const pct = (v?: number | null) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '—')
     const lines = [
       '## 2.x 文献对比分析',
       '',
-      `> 对比对象：${names.join('、')}`,
-      `> 生成时间：${new Date().toLocaleString('zh-CN')}`,
-      '',
-      '### 对比结论',
+      `> 对比文献：${names.join('、')}`,
       '',
       detail.conclusion || '（本轮未生成结论）',
-      '',
-      '### 维度对齐度',
-      '',
-      `- 总体对齐度：${pct(detail.alignment?.overall ?? null)}`,
-      `- 方法重合：${pct(detail.alignment?.components?.method ?? null)}　术语一致：${pct(detail.alignment?.components?.terminology ?? null)}　指标可比：${pct(detail.alignment?.components?.metric ?? null)}　结论互证：${pct(detail.alignment?.components?.conclusion ?? null)}`,
-      '',
-      '### 主要差异',
-      '',
-      ...(detail.difference_cards?.length
-        ? detail.difference_cards.map((c) => `- **${c.category}｜${c.title}**：${c.detail}`)
-        : (detail.differences ?? []).map((d) => `- ${d}`)),
     ]
     const ok = await copyText(lines.join('\n'))
     if (ok) {
-      toast('已复制第二章草稿（含对齐度与差异）')
+      toast('已复制第二章结论草稿')
     } else {
       toast('复制失败，可先复制结论', 'warn')
+    }
+  }
+
+  /** 结论角标点击：直接在新标签页打开对应原文页核对 */
+  const onConclusionCite = (n: number) => {
+    if (!detail) return
+    const allEvs = detail.docs.flatMap((d) => d.evidences)
+    const hit =
+      allEvs.find((ev) => (ev as { ref?: number | null }).ref === n) ?? allEvs[n - 1]
+    if (hit && fileUrl(hit)) {
+      window.open(fileUrl(hit) ?? '', '_blank', 'noopener,noreferrer')
+      toast(`已打开原文第 ${hit.page_start ?? '—'} 页核对引用 ${n}`, 'ok')
+    } else {
+      toast('未找到该角标对应的原文片段', 'warn')
     }
   }
 
@@ -803,14 +789,6 @@ export function ComparePage() {
                 ? '正在预检 / 生成对比…'
                 : '对比结果待后端返回'}
         </span>
-        {hasResult && (
-          <span className="cmp-alignment-head">
-            对比维度 {(detail?.dimensions?.length ?? dims.length)} 项
-          </span>
-        )}
-        {alignment?.overall != null && (
-          <span className="cmp-alignment-head">总体对齐度 {alignPct(alignment.overall)}</span>
-        )}
         {hasResult && detail?.reused && (
           <span className="cmp-alignment-head" title="同一对文档 + 同一维度 + 同一题面，直接复用上一次结果，保证可复现">
             复用上次结果（{detail.created_at ? new Date(detail.created_at).toLocaleString('zh-CN') : '历史记录'}）
@@ -821,20 +799,19 @@ export function ComparePage() {
             type="button"
             className="btn sm ghost"
             onClick={() => {
-              toast('正在重算：差异数与对齐度可能变化', 'warn')
+              toast('正在重新生成对比结论…', 'warn')
               void runDetail(true)
             }}
             disabled={detailMutation.isPending}
           >
             <RefreshCw size={14} />
-            重算一次
+            重新生成
           </button>
         )}
       </div>
 
       {hasResult ? (
         <div className="cmp-detail">
-          {/* 结论先行：先给总体结论与对齐度语义，再给细节 */}
           <div className="card cmp-conclusion-card">
             <div className="cmp-conclusion-head">
               <span className="lbl">对比结论</span>
@@ -851,7 +828,7 @@ export function ComparePage() {
                   className="btn sm"
                   disabled={!detail!.conclusion}
                   onClick={() => void onInsertChapter()}
-                  title="整理为可直接粘进论文第二章的 Markdown 草稿"
+                  title="整理为可直接粘进论文第二章的结论正文"
                 >
                   <FileText size={13} />
                   插入到第二章
@@ -859,164 +836,15 @@ export function ComparePage() {
               </div>
             </div>
             <div className="cmp-conclusion-body">
-              {splitConclusion(detail!.conclusion).length > 0 ? (
-                splitConclusion(detail!.conclusion).map((p, i) => (
-                  <p key={i}>
-                    <RichText text={p} />
-                  </p>
-                ))
+              {detail!.conclusion ? (
+                <>
+                  <MarkdownAnswer content={detail!.conclusion} activeCite={null} onCite={onConclusionCite} />
+                  <p className="cmp-conclusion-tip">提示：点击正文中的编号角标，可在新标签页打开对应原文页码核对。</p>
+                </>
               ) : (
-                <p className="cmp-muted">暂无总体结论</p>
+                <p className="cmp-muted">本轮未生成结论，可点击上方「重新生成」再试一次。</p>
               )}
             </div>
-            <AlignmentOverview alignment={alignment} />
-          </div>
-
-          {/* P-03 维度对齐表：整宽展示，窄屏横向滚动；单元格 clamp+展开 */}
-          {detail!.matrix && detail!.matrix.length > 0 ? (
-            <div className="card cmp-table-card">
-              <div className="cmp-card-head">
-                <b>维度对齐表</b>
-                <span className="cmp-card-sub">差异行橙色标出 · 长文单元格可展开</span>
-              </div>
-              <div className="cmp-table-scroll">
-                <table className="cmp-table">
-                  <thead>
-                    <tr>
-                      <th className="cmp-dim-col">对比维度</th>
-                      {detail!.docs.map((doc) => (
-                        <th key={doc.doc_id} title={doc.doc_name}>
-                          <span className="cmp-th-name">{shortDocName(doc.doc_name)}</span>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail!.matrix.map((row: ComparisonMatrixRow) => {
-                      const rowConflict = row.cells.some((c) => c.conflict)
-                      return (
-                        <tr key={row.dimension} className={rowConflict ? 'conflict-row' : ''}>
-                          <th className="cmp-dim-col">{row.dimension}</th>
-                          {row.cells.map((cell) => (
-                            <MatrixCell
-                              key={cell.doc_id}
-                              cell={cell}
-                              onCite={(docId, chunkId) => setActiveCite({ docId, chunkId })}
-                            />
-                          ))}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            <div className="card cmp-empty-block">本记录未保存对齐表（旧记录降级展示）</div>
-          )}
-
-          {/* P-04 差异卡 / 回退旧列表 */}
-          <div className="cmp-diff-section">
-            <div className="cmp-section-head">
-              <span className="eyebrow">CONFLICT & GAP</span>
-              <span className="cmp-section-line" />
-              <span className="cmp-section-count">
-                {diffCards.length > 0 ? `${diffCards.length} 处差异 · 均附原文` : `${detail!.differences.length} 处差异`}
-              </span>
-            </div>
-            {diffCards.length > 0 ? (
-              <div className="diff-cards">
-                {diffCards.map((card, i) => {
-                  const meta = CARD_CATEGORY_META[card.category] ?? CARD_CATEGORY_META.method
-                  return (
-                    <div className="diff" key={i}>
-                      <div className="diff-top">
-                        <span className={meta.cls}>{meta.label}</span>
-                        <b>{card.title}</b>
-                      </div>
-                      <ClampText lines={3} className="diff-clamp">
-                        <p>
-                          <RichText text={card.detail} />
-                        </p>
-                      </ClampText>
-                      {card.citations.length > 0 && (
-                        <div className="srcs">
-                          {card.citations.map((c, ci) => (
-                            <button
-                              key={ci}
-                              className="cite"
-                              onClick={() => setActiveCite({ docId: c.doc_id, chunkId: '' })}
-                            >
-                              {ci + 1}
-                            </button>
-                          ))}
-                          <span className="cite-note">
-                            {card.doc_ids
-                              .map((id) => shortDocName(detail!.docs.find((d) => d.doc_id === id)?.doc_name ?? id))
-                              .join(' · ')}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            ) : detail!.differences.length > 0 ? (
-              <ul className="cmp-diff-list">
-                {detail!.differences.map((d, i) => (
-                  <li key={i}>
-                    <span className="diff-dot" />
-                    {d}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="ev-empty">暂无标注差异</div>
-            )}
-          </div>
-
-          {/* 逐文档证据（左右对照，联动定位） */}
-          <div className="cmp-doc-columns">
-            {detail!.docs.map((doc) => (
-              <div className="cmp-doc" key={doc.doc_id}>
-                <div className="cmp-doc-head">
-                  <span className="cmp-doc-name" title={doc.doc_name}>{shortDocName(doc.doc_name)}</span>
-                  <span className="cmp-doc-count">{doc.evidence_count} 段证据</span>
-                </div>
-                <ClampText lines={3} className="cmp-doc-summary-clamp">
-                  <div className="cmp-doc-summary">{doc.summary}</div>
-                </ClampText>
-                {doc.found ? (
-                  <div className="ev-list">
-                    {doc.evidences.map((ev) => (
-                      <div
-                        className={`ev-card${activeCite && activeCite.docId === doc.doc_id && (!activeCite.chunkId || activeCite.chunkId === ev.chunk_id) ? ' active' : ''}`}
-                        key={ev.chunk_id}
-                      >
-                        <div className="ev-meta">
-                          <span className="ev-page">p.{ev.page_start ?? ev.page_end ?? '—'}</span>
-                          <span className="ev-path" title={ev.section_path || ev.section_title || ''}>{ev.section_path || ev.section_title || '未标注章节'}</span>
-                          <span className="ev-score">相关度 {ev.score != null ? ev.score.toFixed(2) : '—'}</span>
-                        </div>
-                        <ClampText lines={4} className="ev-clamp">
-                          <div className="ev-text">{ev.text}</div>
-                        </ClampText>
-                        <div className="ev-foot">
-                          {fileUrl(ev) && (
-                            <a className="ev-link" href={fileUrl(ev) ?? '#'} target="_blank" rel="noopener noreferrer">
-                              <Link2 size={12} />
-                              打开原文（{pageLabel(ev)}）
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="ev-empty">该文档在本题下未检索到有效证据</div>
-                )}
-              </div>
-            ))}
           </div>
         </div>
       ) : precheck.status === 'refused' ? (
@@ -1079,13 +907,11 @@ export function ComparePage() {
         <CompareProgress stage={precheck.status === 'pending' ? 'precheck' : 'generate'} />
       ) : (
         <div className="placeholder-grid">
-          {PLACEHOLDERS.map((ph) => (
-            <div className="placeholder-card" key={ph.title}>
-              <div className="ph-ico">{ph.icon}</div>
-              <b>{ph.title}</b>
-              <span>{ph.desc}</span>
-            </div>
-          ))}
+          <div className="placeholder-card" style={{ gridColumn: '1 / -1', textAlign: 'left', alignItems: 'flex-start' }}>
+            <div className="ph-ico"><Sparkles size={18} /></div>
+            <b>只生成对比结论</b>
+            <span>选好 2～4 篇文献后点击「开始对比」，这里只输出一段条理清晰、带原文出处的对比结论，可直接阅读或复制到论文第二章。</span>
+          </div>
         </div>
       )}
 
@@ -1125,9 +951,7 @@ function HistoryList({
               {(item.doc_names ?? []).length > 0 ? (item.doc_names ?? []).join('、') : item.doc_ids.join('、')}
             </span>
             <span className="cmp-history-meta">
-              {item.dimensions.length} 项维度
-              {item.alignment_score != null && ` · 对齐 ${Math.round(item.alignment_score * 100)}%`}
-              {item.created_at && ` · ${formatTime(item.created_at)}`}
+              {item.created_at && formatTime(item.created_at)}
             </span>
           </button>
         ))}

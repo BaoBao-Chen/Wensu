@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -211,6 +212,7 @@ class Candidate:
             "page_end": _to_int(self.metadata.get("page_end")),
             "score": round(self.score, 4),
             "vector_score": round(self.vector_score, 4),
+            "ref": getattr(self, "ref", None),
             "text": body,
             "text_snippet": text[:200] + ("..." if len(text) > 200 else ""),
         }
@@ -521,29 +523,15 @@ class CompareService:
                 "请稍后重试，或检查 SiliconFlow 向量服务/账号状态。"
             )
 
+        t_conc = time.perf_counter()
         if any(candidates.values()):
-            analyzed = self._analyze_detail(docs, candidates, question, dims)
+            conclusion = self._generate_conclusion_only(docs, candidates, question, dims)
         else:
-            analyzed = {
-                "summaries": {doc: NO_EVIDENCE_TEXT for doc in docs},
-                "conclusion": "",
-                "differences": [],
-                "matrix": [],
-                "difference_cards": [],
-            }
-
-        staged_matrix = analyzed.get("matrix") or []
-        # 对齐度基于完整阶段 2 矩阵计算（缺信号分项为 None），不参与预检门槛；
-        # 对齐度内部若再次调用嵌入接口失败，降级为 None（前端显「—」），绝不让整个对比 500
-        try:
-            alignment = compare_alignment.compute_alignment(
-                docs, staged_matrix, embedder=self._get_embedder()
-            )
-        except Exception as exc:  # noqa: BLE001 - 对齐度外部依赖失败降级
-            logger.warning(f"[对比详情] 对齐度计算失败，降级为 null: {exc}")
-            alignment = None
-        matrix = self._filter_matrix_by_dims(staged_matrix, dims)
-        difference_cards = analyzed.get("difference_cards") or []
+            conclusion = "所选文档在当前题面下均未检索到足够的相关证据，无法形成可靠的对比结论。请调整对比题面或更换文档后重试。"
+        self._last_detail_debug = {
+            "stages": {"conclusion_only_ms": int((time.perf_counter() - t_conc) * 1000)},
+            "degraded_docs": [],
+        }
 
         docs_out: List[Dict[str, Any]] = []
         for doc in docs:
@@ -554,7 +542,7 @@ class CompareService:
                     "doc_name": cands[0].doc_name if cands else doc,
                     "found": bool(cands),
                     "evidence_count": len(cands),
-                    "summary": analyzed["summaries"].get(doc) or NO_EVIDENCE_TEXT,
+                    "summary": cands[0].text[:120] if cands else NO_EVIDENCE_TEXT,
                     "evidences": [c.evidence() for c in cands],
                 }
             )
@@ -563,11 +551,11 @@ class CompareService:
             "question": question or "",
             "collection": collection,
             "docs": docs_out,
-            "conclusion": analyzed["conclusion"],
-            "differences": analyzed["differences"],
-            "matrix": matrix,
-            "difference_cards": difference_cards,
-            "alignment": alignment,
+            "conclusion": conclusion,
+            "differences": [],
+            "matrix": [],
+            "difference_cards": [],
+            "alignment": None,
             "dimensions": dims,
             "comparison_id": None,
         }
@@ -706,6 +694,84 @@ class CompareService:
         except Exception as exc:  # noqa: BLE001 - 模型侧错误降级证据摘要，不抛 500
             logger.warning(f"[对比策略] 单 prompt 策略亦失败，降级为证据摘要: {exc}")
             return self._degraded_detail(docs, candidates)
+
+    def _generate_conclusion_only(
+        self,
+        docs: List[str],
+        candidates: Dict[str, List[Candidate]],
+        question: Optional[str],
+        dims: Optional[List[str]] = None,
+    ) -> str:
+        """只生成一段完整、可读的对比结论（Markdown，含 [来源 n] 引用），不产矩阵/差异卡/对齐度。"""
+        context_blocks: List[str] = []
+        ref_no = 0
+        for doc in docs:
+            cands = candidates.get(doc, [])
+            doc_title = cands[0].doc_name if cands else doc
+            lines = [f"《{doc_title}》（doc_id={doc}）"]
+            for c in cands:
+                ref_no += 1
+                c.ref = ref_no
+                page = c.metadata.get("page_start") or c.metadata.get("page_end")
+                loc = f"第{page}页" if page else (c.section_title or "")
+                lines.append(f"[来源 {ref_no}]（{loc}）{c.text}")
+            context_blocks.append("\n".join(lines))
+        context = "\n\n".join(context_blocks)
+        focus = "、".join(dims or []) or "研究问题、方法与主要结论"
+        prompt = (
+            "你是严谨的文献综述助手，正在帮本科生撰写论文的第二章文献对比分析。\n"
+            "请只输出一篇连贯、条理清晰的【对比结论】Markdown 正文，不要解释、不要 JSON、不要代码块围栏、绝对不要 Markdown 表格。\n"
+            "写作要求：\n"
+            f"1. 重点围绕以下方面展开：{focus}；如果用户给了题面，优先回应题面。\n"
+            "2. 结构：第一段用 2~3 句话给出总体判断（共同关注与总体关系）；随后用 2~4 个加粗小标题（形如 **一、核心共识**）分段论述共识与最关键的分歧（写清谁主张什么、和谁有何不同，不要罗列指标）；最后用 1 段简短给出对后续研究/写作的启示。\n"
+            "3. 引用标注：关键论断句末用 [来源 N] 标注依据（N 取证据里的编号），同一处可连标如 [来源 1][来源 3]。\n"
+            "4. 语言自然流畅，总长控制在 500~800 字，直接输出正文。\n\n"
+            f"【用户题面】{question or '（未指定，按常规跨文献对比综述）'}\n\n"
+            f"【证据资料】\n{context}"
+        )
+        messages = [
+            SystemMessage("你是严谨的文献综述助手，只依据给定证据写作，不编造数据。"),
+            HumanMessage(prompt),
+        ]
+        for attempt in range(2):
+            try:
+                raw = self._get_llm().invoke(messages)
+                text = str(getattr(raw, "content", raw) or "").strip()
+                if text.startswith("```"):
+                    body = text.strip("`").lstrip()
+                    nl = body.find("\n")
+                    if nl != -1 and body[:nl].strip().lower() in ("markdown", "md", ""):
+                        body = body[nl + 1:]
+                    text = body.strip()
+                if text.startswith("{") or text.startswith("["):
+                    # 模型违规输出 JSON：若含 conclusion 字段则抽取，否则视为失败重试
+                    try:
+                        parsed = json.loads(text)
+                    except ValueError:
+                        parsed = None
+                    if isinstance(parsed, dict) and isinstance(parsed.get("conclusion"), str):
+                        text = parsed["conclusion"].strip()
+                    else:
+                        logger.warning(f"[对比结论] 模型返回 JSON 而非正文（第 {attempt + 1} 次）")
+                        messages.append(AIMessage(content=str(getattr(raw, "content", raw) or "")))
+                        messages.append(HumanMessage("不要输出 JSON 或代码块，请直接输出纯 Markdown 对比结论正文。"))
+                        continue
+                if text and len(text) >= 20:
+                    return text
+            except Exception as exc:  # noqa: BLE001 - LLM 异常走证据兜底，不 500
+                logger.warning(f"[对比结论] 模型生成异常（第 {attempt + 1} 次）: {exc}")
+                break
+
+        # 兜底结论：用各篇首条证据拼出可读概览，保证结论不为空
+        parts = ["综合检索到的原文证据，所选文献在本题下的核心观点如下："]
+        for doc in docs:
+            cands = candidates.get(doc, [])
+            if cands:
+                first = cands[0]
+                ref = first.ref or 1
+                doc_title = re.sub(r"\.[A-Za-z0-9]+$", "", first.doc_name or doc)
+                parts.append(f"**《{doc_title}》**：{first.text[:160]}… [来源 {ref}]")
+        return "\n\n".join(parts)
 
     def _degraded_detail(
         self,
