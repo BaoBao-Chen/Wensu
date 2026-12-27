@@ -61,3 +61,10 @@
   - `corepack pnpm lint`：`eslint src --max-warnings 0`
   - `corepack pnpm build`：先跑 `node scripts/assert-real.mjs`（强制 `VITE_API_MODE` 非 mock），再 `tsc --noEmit && vite build`
 - UI 修改视觉基准：先看 `agent-docs/docs/design/index.html` 和 `agent-docs/docs/design/设计说明.md`（由原 `docs/design/` 迁移而来），保持纸感/学术溯源风格一致，不要写死假数据进组件。
+- **`tsconfig.json` 防 TS 6 弃用报错纪律（2026-12-27 修正）**：
+  - **不要写 `"baseUrl": "."` 或 `"esModuleInterop": true`**：VS Code 内置 TS 6 语言服务会对它们报弃用诊断（`esModuleInterop` 在 TS 5 已默认启用）。`paths` 直接用相对于 `tsconfig.json` 所在目录的路径 `"@/*": ["./src/*"]`（TS 5.7 与 TS 6 均正常解析，Vite `resolve.alias` 本就独立配置 `'@' -> ./src`）。TS 5 兼容 `bundler` + 纯 `paths` 不需要 `baseUrl`。
+  - **严禁用 `"ignoreDeprecations"` 或关诊断把报错藏起来**（用户明确要求“改正，不要隐藏错误”）。
+  - 改完 tsconfig 后，除 `make typecheck`（本地 TS 5.7）外，必须再用 TS 6 实测一次确认 0 错：
+    `cd frontend && corepack pnpm --package=typescript@6 dlx tsc --noEmit -p tsconfig.json`
+    （注意不能用 `pnpm dlx typescript@6 tsc`，typescript 包有 `tsc`/`tsserver` 两个 bin 会报 `ERR_PNPM_DLX_MULTIPLE_BINS`；用上面 `--package=typescript@6 dlx tsc` 形式）。
+

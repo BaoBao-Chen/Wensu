@@ -54,6 +54,13 @@
 | 离线双评评审器 | 旧合并组 `JUDGE_PROVIDER`、`JUDGE_LLM_API_KEY`、`JUDGE_BASE_URL`、`JUDGE_MODEL`、`JUDGE_FALLBACK_BASE_URL`；细分覆盖组 `JUDGE_MAIN_*`、`JUDGE_SECONDARY_*` | 主评默认复用 `LLM_*`；副评用 `JUDGE_LLM_API_KEY`/`JUDGE_BASE_URL`/`JUDGE_MODEL`（或 `JUDGE_SECONDARY_*`）指定异厂模型如 `qwen4-max`，协议支持 `responses`（OpenAI 兼容 `/responses`）回退 `chat` |
 | 前端 | `frontend/.env.local`：`VITE_API_MODE=real`、`VITE_API_BASE=/api`、`VITE_PROXY_TARGET=http://127.0.0.1:8000` | 前端 env 前缀必须是 `VITE_` 才会打进浏览器包 |
 
+### `.env` 文件排版约定（人与 AI 都要遵守）
+`backend/.env` 与 `backend/.env.example` 采用统一三段式排版：
+1. **第一段（文件最上方）＝ API Key 专区**：4 个需真人申请的 Key（`LLM_API_KEY`、`EMBEDDING_API_KEY`、`PADDLEOCR_TOKEN`、`JUDGE_LLM_API_KEY`）置顶排列，**每个 Key 正上方注释里写对应申请官网 URL**；`RERANK_API_KEY` 紧随嵌入 Key 作为可选占位（真实 `.env` 里保持 `# RERANK_API_KEY=` 注释即可，留空自动复用嵌入 Key）。
+2. **第二段（上半部常改区）＝ 模型/接口/阈值等常用配置**：模型名、接口 Base URL、检索与防幻觉阈值、切块策略、OCR 端点与模型、评审器参数、服务端口与跨域。
+3. **第三段（底部默认区）＝ 一般不改的路径与缓存参数**：向量库路径、默认集合名、数据库路径、总结与对比默认参数。
+**修改规则**：调整变量位置时严禁改动任何 `KEY=value` 值本身（脚本重排后用原文件逐键比对整行字符串校验）；以后新增配置必须归入对应区，`.env.example` 保持同款布局但所有 Key 值留空。改完 `.env` 需 `make stop && make start` 重启后端生效。
+
 ## 5. 真人必须亲自去官网办的 4 个 Key / Token（无法由 AI 代领）
 
 | 平台 | 真人申请网址 | 对应变量与用途 | 特别提醒 |

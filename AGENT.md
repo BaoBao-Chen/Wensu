@@ -6,6 +6,20 @@
 
 ---
 
+## 0. 毕设课题任务书专项 SOP（用户围绕课题提需求时先读这里）
+
+本项目对应毕设课题：**《基于RAG的毕设文档智能问答系统的设计与实现》**。凡是用户围绕课题功能讲解、答辩介绍或实验指标提需求，**先去查 `agent-docs/thesis-taskbook-sop.md`**（已完整内嵌课题要求，跨机器可用）：
+
+| 用户的典型说法 | 你要做什么 | 去看哪一节 |
+|---|---|---|
+| 「给我系统效果评估」「准确率和召回率给我一下」「帮我出评估报告/论文实验小节」 | 优先读本地现成的有效评测产物秒级交付（双评审准确率 + 检索召回率），标明来源/日期/口径；用户要同一轮完整报告再按 SOP 冒烟+全量重跑 | `agent-docs/thesis-taskbook-sop.md` **第 3 节** |
+| 「讲讲 XX 功能怎么回事」「上传/溯源/总结/对比/防幻觉是怎么实现的」「答辩怎么介绍这个技术栈」 | 按任务书 vs 真实代码对照表与代码坐标讲解，**如实说明 Streamlit 已演进为 React + FastAPI、默认切分为章节树打包 `section_tree_v2`** | `agent-docs/thesis-taskbook-sop.md` **第 2 节** |
+| 「批量跑论文 OCR」「新机器上跑评估缺论文语料」「语料要不要推仓库」 | 本地语料 `backend/data/corpus/theses/` 永不入库；PaddleOCR-VL-1.8 免费 API 每日上限 20,000 页够用；缺本地 PDF/向量库时如实告知用户提供语料，严禁编数 | `agent-docs/thesis-taskbook-sop.md` **第 4 节** |
+
+> 评估数字防坑速记：**严禁引用旧的 `backend/eval/results/real_eval/` 失真报告**（索引重建后旧 chunk_id gold 失配导致 Recall@6 仅 0.11）；**很多叫 `*_full` 的目录其实是 `retrieval` 模式跑的，`baseline.answer_side` 为空**；正式重跑必须显式传配套 `remapped` gold 与全新 `--out` 目录，并先跑 `--limit 5` 冒烟。
+
+---
+
 ## 一、工程红线（最高优先级，违反即视为糊弄交付）
 
 ### 1. 后端依赖只允许用 uv，严禁 pip 绕路
@@ -76,6 +90,7 @@ make export-requirements  # 用 uv export 重新生成两份 requirements（绝�
 
 | 文件 | 什么时候读 |
 |---|---|
+| `agent-docs/thesis-taskbook-sop.md` | **用户提课题功能讲解、答辩介绍、系统效果评估/准确率与召回率、论文实验指标定义、批量 OCR 或语料缺失时（毕设课题专项交付手册）** |
 | `agent-docs/architecture.md` | 改后端管线、数据库表、检索/问答/对比流程、前端页面路由前 |
 | `agent-docs/dev-workflow.md` | 配环境、改 Makefile / 启停脚本、装依赖、写前后端脚本前（含错误 vs 标准姿势对照表） |
 | `agent-docs/data-and-keys.md` | 涉及 `backend/data/` 文件清理、日志位置、`.env` 变量、4 个第三方平台 API Key 申请与排错时 |
