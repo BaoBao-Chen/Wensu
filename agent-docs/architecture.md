@@ -7,7 +7,7 @@
 - **后端**：Python（uv 托管 3.11，`requires-python = ">=3.10,<3.12"`）+ FastAPI + Uvicorn + SQLite（业务持久化）+ ChromaDB（向量持久化）+ LangChain LCEL（编排，`LANGCHAIN_ENABLED` 控制，false 回退检索直连链路）+ httpx/OpenAI 兼容客户端。
 - **前端**：React 18 + TypeScript + Vite 6 + Tailwind CSS 3 + Radix UI + TanStack Query + Zustand + React Router 6 + `react-markdown`（`remark-gfm`）。
 - **外部模型服务**（OpenAI 兼容协议，走 `.env` 配置）：
-  - 主 LLM：DeepSeek（本地 `.env` 为 `LLM_MODEL=deepseek-flash`，`LLM_BASE_URL=https://api.deepseek.com`），OpenAI 兼容端点通用（也可切千问等）。
+  - 主 LLM：OpenAI 兼容端点（模型名与地址以本地 `.env` 的 `LLM_MODEL` / `LLM_BASE_URL` 为准，`.env.example` 默认 DeepSeek `https://api.deepseek.com/v1`）。
   - 嵌入 Embedding：SiliconFlow `Pro/BAAI/bge-m3`（1024 维），`/v1/embeddings`。
   - 重排 Rerank：SiliconFlow `Qwen/Qwen3-Reranker-8B`（`/v1/rerank`），超时/401 等失败会降级为向量/关键词序，接口不直接 500，响应里带降级标记（如 `rerank_degraded`）。
   - 离线 OCR：百度 AI Studio PaddleOCR Job API（`PADDLEOCR_MODEL=PaddleOCR-VL-1.8`），**仅用于离线论文数据准备，在线问答/检索链路不依赖它**。
@@ -27,10 +27,8 @@
 ```
 Wensu/
 ├── AGENT.md                 # Agent 强制入口与红线（已入 Git）
-├── agent-docs/              # Agent 专题文档（已入 Git）
-│   └── docs/                # 原根目录 docs/ 整体迁入：接口契约 v1、设计原型、决策与历史评测档案
-│       ├── design/index.html  # UI 视觉基准原型（改 UI 前先对照）
-│       └── 00_前后端接口契约_v1.md # 前后端接口契约基线
+├── agent-docs/              # Agent 专题文档（进 Git）
+│   └── docs/design/index.html # UI 视觉参考原型（只参考视觉风格；早期对比维度表设计已废弃）
 ├── backend/                 # FastAPI 后端
 │   ├── pyproject.toml / uv.lock # 依赖唯一来源（uv 管理）
 │   ├── requirements*.txt        # uv export 自动生成（禁手改）
@@ -48,7 +46,7 @@ Wensu/
 │   ├── eval/                # 离线评测 runner、双评 judge_clients、数据集（results 为本地运行产物不入库）
 │   ├── tests/               # pytest（离线 mock 为主，基线 670 项通过）
 │   └── data/                # 【永不入库】本地数据（详见 data-and-keys.md）
-├── frontend/                # React 前端（无子目录 README，说明见 AGENT.md / dev-workflow.md）
+├── frontend/                # React 前端（工程说明见 agent-docs/dev-workflow.md）
 │   ├── package.json         # 含 packageManager: pnpm@11.22.0
 │   ├── pnpm-lock.yaml       # 前端唯一锁文件
 │   ├── scripts/assert-real.mjs # 构建门禁：阻止 mock 模式打包

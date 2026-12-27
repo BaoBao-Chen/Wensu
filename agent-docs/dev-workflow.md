@@ -52,7 +52,7 @@
   - 只有 8000 和 5173 都不再有监听才删除 `pids.json` 并返回退出码 0；否则保留现场、打印残留占用详情并返回退出码 1（让 `make stop` 明确报错而不是假成功）。
   - 注意：如果 `pids.json` 里写的是外部进程 PID，而 8000 上恰好跑着正常的 Wensu 服务，`make stop` 会跳过外部 PID 并继续按端口反查停掉 Wensu 服务——这是符合“停止本项目服务”预期的。
 
-## 5. 前端工程约定（原 frontend/README 信息归并于此）
+## 5. 前端工程约定
 - 包管理：Corepack pnpm（`package.json` `packageManager` 字段固定 `pnpm@11.22.0`），`pnpm-lock.yaml` 必须入库且保持同步。
 - 常用脚本（`frontend/package.json`）：
   - `corepack pnpm dev`：Vite 开发服务器（记得配 real 环境变量，或直接用根 `make frontend` / `make start`）
@@ -60,7 +60,7 @@
   - `corepack pnpm typecheck`：`tsc --noEmit`（提交前必过）
   - `corepack pnpm lint`：`eslint src --max-warnings 0`
   - `corepack pnpm build`：先跑 `node scripts/assert-real.mjs`（强制 `VITE_API_MODE` 非 mock），再 `tsc --noEmit && vite build`
-- UI 修改视觉基准：先看 `agent-docs/docs/design/index.html` 和 `agent-docs/docs/design/设计说明.md`（由原 `docs/design/` 迁移而来），保持纸感/学术溯源风格一致，不要写死假数据进组件。
+- UI 视觉参考：看 `agent-docs/docs/design/index.html`，保持纸感/学术溯源风格（青绿主色、宋体标题、橙色引用角标）。该原型为早期静态设计稿，其中的对比维度表等结构不代表当前产品（当前对比页只出结论），也不要往组件写死假数据。
 - **`tsconfig.json` 防 TS 6 弃用报错纪律（2026-12-27 修正）**：
   - **不要写 `"baseUrl": "."` 或 `"esModuleInterop": true`**：VS Code 内置 TS 6 语言服务会对它们报弃用诊断（`esModuleInterop` 在 TS 5 已默认启用）。`paths` 直接用相对于 `tsconfig.json` 所在目录的路径 `"@/*": ["./src/*"]`（TS 5.7 与 TS 6 均正常解析，Vite `resolve.alias` 本就独立配置 `'@' -> ./src`）。TS 5 兼容 `bundler` + 纯 `paths` 不需要 `baseUrl`。
   - **严禁用 `"ignoreDeprecations"` 或关诊断把报错藏起来**（用户明确要求“改正，不要隐藏错误”）。

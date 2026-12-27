@@ -42,10 +42,7 @@ make build           # 强制 real 模式门禁 + tsc + vite build
    - 提交前执行 `git status --short` 和 `git diff --cached --name-status` 核对。
    - 用显式路径 `git add file1 file2 ...`（新建多个文件逐个点名，不要图省事 `git add .` 或 `git add agent-docs/` 一把全加——子目录里可能有别人未提交的修改）。
    - 普通 `git commit -m "..."`（**不要加 `-a`**），`-a` 会把所有已跟踪文件的外部修改（包括你不该管的脏文件）全部卷进提交。
-2. **当前仓库已知的“非本轮任务、不要动”的工作区改动类型**（只是示例原则，以 `git status` 实际为准）：
-   - 用户自己正在写的根目录 `README.md`，以及用户自己手动删除的几个 README（`backend/README.md`、`backend/README.smartkb.md`、`frontend/README.md`）：不恢复、不暂存、不替用户提交（除非用户明确说“一起提交 README 改动”）。
-   - 外部工具改过的文件（如 `backend/LICENSE`、`backend/app/__init__.py`、若干 `test_*.py`、`userIdentity*` 文件，以及移动到 `agent-docs/docs/design/index.html` 的那处本地修改）：不要回退、不要夹带提交。
-   - 移动带未提交改动的文件/目录时，用 `git mv` 移动后用 `Get-FileHash` 校验工作区文件哈希不变，提交前确认该文件在暂存区只有纯 rename（旧 blob），本地修改仍留在 unstaged。
+2. **不碰非本轮任务的工作区改动**：提交前看 `git status --short`，凡不是你本轮改的文件（比如用户自己在改的 `README.md`、未暂存的修改/删除、未跟踪文件），一律不恢复、不回退、不暂存、不夹带提交。除非用户明确要求，否则不替用户提交 `README.md`。
 3. **禁止的操作**：`git reset --hard`、`git checkout -- <文件>` 覆盖未提交改动、`git clean -fd`、`git commit --amend` 改别人已推或不在本轮的提交（除非用户明确指定）。未收到明确 push 指令时只 commit 到本地 `main`，不 push。
 4. **提交前最后三问**：
    - `git ls-files backend/data` 是否为空？（`backend/data` 任何文件都不许进版本库）

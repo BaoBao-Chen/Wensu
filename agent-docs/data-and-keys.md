@@ -6,7 +6,7 @@
 1. **给人看的文档** → 仅根目录 `README.md`（真人去哪办 Key、装工具、最简启动方式；由用户本人亲自维护，Agent 不要擅自覆盖）。
 2. **系统运行时产生/保存、绝不能删的文件** → 见本文第 2 节，全部本地保存、**不进 Git**。
 3. **系统运行日志** → 见本文第 3 节，本地保留用于排障、不进 Git。
-4. **给 Agent 读的文档** → 根目录 `AGENT.md`（入口）+ `agent-docs/`（专题与历史档案，**进 Git**）。子目录不再放 README（`backend/README.md`、`backend/README.smartkb.md`、`frontend/README.md` 已由用户删除，不要恢复或重建）。
+4. **给 Agent 读的文档** → 根目录 `AGENT.md`（入口）+ `agent-docs/`（**进 Git**）。给 Agent 看的工程说明统一在这里维护，不去改根目录或子目录的 README。
 
 ## 2. 运行时不可删数据（`backend/data/` 全部永不入库）
 
@@ -18,16 +18,16 @@
 | 路径 | 内容 | 删掉的后果 |
 |---|---|---|
 | `backend/.env` | 本地 API Key、模型端点、阈值参数配置 | 密钥与调好的参数丢失，服务起不来或调错模型 |
-| `backend/data/corpus/` | 原始学位论文语料 PDF/DOCX（约 89 MB，另有 `文档清单.json` / `.md` 本地清单） | 原始论文集丢失；且论文 PDF 版权属原作者，只可本地用，严禁分发入库 |
+| `backend/data/corpus/` | 本地测试论文语料 PDF/DOCX（默认放 `corpus/theses/`，不入库） | 原始语料丢失将无法复现对应评测；论文版权属原作者，严禁入库分发 |
 | `backend/data/uploads/` | 用户在前端界面上传的原始文档 | 用户上传的原件丢失，PDF 原页跳转失效 |
 | `backend/data/app/` | SQLite 数据库 `smartkb.db`（由 `APP_DB_PATH=./data/app/smartkb.db` 指定） | **问答会话历史、跨文档对比记录（`comparisons` 表）、章节摘要缓存、文档注册表全部清零！** |
 
 ### B. 昂贵派生物（可从原件重建，但费钱费时，默认同样不删）
 | 路径 | 内容 | 重建成本 |
 |---|---|---|
-| `backend/data/ocr/` | 离线 OCR 产出的 Markdown / 原始 jsonl（约 8 MB） | 需重新调百度 PaddleOCR-VL API，消耗额度且等待时间长 |
-| `backend/data/chroma_db/` | Chroma 向量库（约 147 MB） | 需把论文重新切分并调 SiliconFlow 嵌入模型重算向量 |
-| `backend/data/comparability/` | 可比性质心二进制、命中统计、运行快照 JSON（纯本地缓存） | 重算可比性需跑批量向量计算；快照 JSON 以前曾入库，现已永久移出跟踪 |
+| `backend/data/ocr/` | 离线 OCR 产出的 Markdown / 原始 jsonl（本地派生文件） | 需重新调百度 PaddleOCR-VL API，消耗额度且等待时间长 |
+| `backend/data/chroma_db/` | Chroma 向量库（本地二进制索引） | 需把论文重新切分并调 SiliconFlow 嵌入模型重算向量 |
+| `backend/data/comparability/` | 可比性质心缓存、命中统计、运行快照 JSON（纯本地缓存） | 重算需跑批量向量计算，默认保留不删 |
 
 ### Git 防残留规则（Agent 每次改 `.gitignore` 或提交前检查）
 - 提交前可用 `git ls-files backend/data` 自检：**正常输出必须为空**（任何一行输出都说明有 `backend/data` 文件被跟踪了，必须立即 `git rm --cached <路径>` 移出索引，绝不删本地磁盘文件）。
@@ -37,7 +37,7 @@
 ## 3. 运行日志（第 3 类：本地排障用，不进 Git）
 - **主要运行日志**：
   - `.run/backend.log`、`.run/frontend.log`：`make start` 后台拉起前后端时重定向写入的标准输出/错误日志（`.run/` 整目录已 gitignore，由脚本自动重建）。
-  - `backend/logs/`、`backend/data/logs/`（应用运行日志）、`backend/data/server_restart.log*`（若用户手动重启脚本产生）。
+  - `backend/logs/` 等应用日志目录，以及本地手动启动脚本重定向产生的日志文件。
   - 服务日志通常已被 `*.log` 与 `backend/data/`、`.run/` 规则覆盖忽略。
 - **运行纪律**：`.run/` 只放启停状态文件（`pids.json`）、运行日志和明确的临时验证产物。排错时写的临时探针脚本/截图不要长期堆在 `.run/` 根目录（用户会定期清理 `.run`），正式有价值的验证逻辑应沉淀为 `backend/tests/` 或 `frontend/src/**/*.test.ts` 中的正式测试用例，而不是一次性脚本。
 - **日志禁忌**：禁止在日志或异常回显里打印完整 API Key、完整 `Authorization` 请求头（当前 `ocr_jobs.py` 等代码约定密钥不进日志，改动相关代码时延续此约定）。
@@ -45,7 +45,7 @@
 ## 4. `backend/.env` 变量分组说明（对照 `.env.example`）
 | 分组 | 关键变量 | 说明 |
 |---|---|---|
-| 主对话 LLM | `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL` | OpenAI 兼容接口；本地实际用 DeepSeek（模型 `deepseek-flash`），离线主评默认复用此配置（除非设了 `JUDGE_MAIN_*`） |
+| 主对话 LLM | `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL` | OpenAI 兼容接口（模型与地址以 `.env` 为准，`.env.example` 默认 DeepSeek）；离线主评默认复用此配置（除非设了 `JUDGE_MAIN_*`） |
 | 嵌入 Embedding | `EMBEDDING_PROVIDER`、`EMBEDDING_MODEL`、`EMBEDDING_DIMENSION`、`EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_TIMEOUT_SECONDS`、`EMBEDDING_BATCH_SIZE` | SiliconFlow `Pro/BAAI/bge-m3`（1024 维）；**建议 `EMBEDDING_TIMEOUT_SECONDS=10` 配合超时容错，防止坏 Key 让请求无限挂起** |
 | 重排 Rerank | `RERANK_ENABLED`、`RERANK_MODEL`、`RERANK_BASE_URL`、`RERANK_API_KEY`、`RERANK_TIMEOUT_SECONDS` | 模型 `Qwen/Qwen3-Reranker-8B`；`RERANK_API_KEY` 留空时复用 `EMBEDDING_API_KEY`；失败自动降级并在响应标记 `rerank_degraded=true` |
 | 检索与拒答 | `RETRIEVAL_TOP_K`、`RERANK_TOP_K`、`SIMILARITY_THRESHOLD`、`EVIDENCE_MIN_SCORE`、`NO_CONTEXT_TEMPLATE_*` | 硬证据门槛未过直接拒答，不送 LLM |
